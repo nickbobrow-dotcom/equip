@@ -1,0 +1,801 @@
+/* ─────────────────────────────────────────────────────────────────────────────
+   Тема панели «ВН-Телеком · оборудование» — версия 2 (редизайн 11.10.2026).
+
+   База — Pico CSS v2.1.1 (static/pico.min.css, MIT). Здесь только то, чего у Pico
+   нет: токены палитры, каркас (шапка, страница, заголовок раздела), предметные
+   компоненты (метки состояния, сводка, плашки отбора, «подпись — значение»,
+   панели вывода, окна).
+
+   Правила этого файла:
+   1. Не переписывать руками то, что Pico уже делает: свои правила только там, где
+      раскладка панели отличается от «классической формы».
+   2. Один кегль на весь сервис: у Pico размер «резиновый» (100 %→131 % по ширине
+      окна), вместе с ним уезжают rem-отступы и на широком экране панель распухает.
+   3. Цвет — только через токены. Тогда смена палитры не требует обхода файла.
+   4. Компонент читается по классу: card, chip, sect, empty, filt, phead, infostrip.
+   ───────────────────────────────────────────────────────────────────────────── */
+
+/* 1. Токены ---------------------------------------------------------------- */
+
+html:root[data-theme=light] {
+  /* плотность операторской панели */
+  --pico-font-size: 100%;             /* 16 px: прежние 14 px читались как «мелко» */
+  --pico-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+                      "Helvetica Neue", Arial, "DejaVu Sans", sans-serif;
+  --pico-line-height: 1.5;
+  --pico-border-radius: 3px;
+  --pico-spacing: .75rem;
+  --pico-typography-spacing-vertical: .75rem;
+  --pico-block-spacing-vertical: 1rem;
+  --pico-block-spacing-horizontal: 1rem;
+  --pico-form-element-spacing-vertical: .42rem;
+  --pico-form-element-spacing-horizontal: .7rem;
+
+  /* поверхности и текст */
+  --pico-background-color: #f2f4f7;
+  --pico-color: #1d2939;
+  --pico-muted-color: #98a2b3;
+  --pico-muted-border-color: #e4e7ec;
+  --pico-h2-color: #475467;
+  --pico-primary: #1668c4;
+  --pico-primary-hover: #11559f;
+  --pico-primary-focus: rgba(22,104,196,.22);
+  --pico-primary-background: #1668c4;
+  --pico-primary-hover-background: #11559f;
+  --pico-primary-border: #1668c4;
+  --pico-primary-hover-border: #11559f;
+  --pico-primary-underline: transparent;
+  --pico-primary-hover-underline: transparent;
+  --pico-card-background-color: #fff;
+  --pico-card-border-color: #e4e7ec;
+  --pico-card-box-shadow: none;
+  --pico-card-sectioning-background-color: #f9fafb;
+  --pico-table-border-color: #eaecf0;
+  --pico-table-row-stripped-background-color: #fcfcfd;
+  --pico-form-element-background-color: #fff;
+  --pico-form-element-border-color: #d0d5dd;
+  --pico-form-element-active-border-color: #1668c4;
+  --pico-form-element-focus-color: rgba(22,104,196,.18);
+  --pico-form-element-color: #1d2939;
+  --pico-form-element-placeholder-color: #98a2b3;
+
+  /* палитра компонентов панели */
+  --bg:#f2f4f7; --panel:#fff; --panel2:#f9fafb; --panel3:#f4f6f8;
+  --line:#e4e7ec; --line2:#d0d5dd;
+  --text:#1d2939; --muted:#667085; --muted2:#98a2b3;
+  --accent:#1668c4; --accent-h:#11559f; --accent-bg:#eaf2fd; --accent-line:#bcd7f5;
+  --ok:#067647; --ok-bg:#ecfdf3; --ok-line:#abefc6;
+  --bad:#b42318; --bad-bg:#fef3f2; --bad-line:#fecdca;
+  --warn:#b54708; --warn-bg:#fffaeb; --warn-line:#fedf89;
+  --info:#175cd3; --info-bg:#eff8ff; --info-line:#b2ddff;
+  /* Панель оператора — рабочий инструмент, а не карточки в ленте: прямые углы,
+     рамка вместо тени. «Круглое» (скруглённые углы, таблетки-плашки, парящие блоки)
+     владелец вернул дважды — здесь этого быть не должно. */
+  --radius:3px; --radius-sm:2px; --radius-pill:3px;
+  --shadow:none;
+  --shadow-lg:0 8px 24px rgba(16,24,40,.18);
+  --hdr-h:54px;
+}
+
+/* Pico рисует поле поиска «таблеткой» (5rem) и то же делает для группы поиска —
+   отсюда ощущение «всё кругленькое». Возвращаем прямые углы.
+   Правило снаружи :root: внутри блока оно попадало в CSS-nesting и на части
+   браузеров не применялось. */
+input[type=search], [role=search] > :first-child, [role=search] > :last-child {
+  --pico-border-radius:3px; border-radius:3px;
+}
+
+/* 2. Каркас страницы ------------------------------------------------------- */
+
+body { background:var(--bg); }
+body > header, body > main { padding-block:0; }
+
+body > header {
+  position:sticky; top:0; z-index:30;
+  display:flex; align-items:center; gap:7px;
+  min-height:var(--hdr-h); padding:6px 18px;
+  background:var(--panel);
+  border-bottom:1px solid var(--line2);
+}
+body > main { max-width:1200px; margin:0 auto; padding:22px 20px 64px; }
+
+header .brand {
+  display:inline-flex; align-items:center; gap:8px;
+  font-weight:650; font-size:15px; color:var(--text);
+  white-space:nowrap; text-decoration:none; letter-spacing:-.01em;
+}
+header .brand::before {
+  content:""; width:4px; height:15px; border-radius:1px;
+  background:var(--accent); flex:0 0 auto;
+}
+header .brand span { color:var(--muted2); font-weight:400; font-size:12.5px; }
+header a.brand:hover { text-decoration:none; color:var(--accent-h); }
+
+body > header { flex-wrap:wrap; row-gap:2px; }
+/* Меню не переносится на вторую строку даже когда всё не влезает: шапка вдвое выше
+   выглядит как поломка. На узком месте — прокрутка по меню. */
+header nav {
+  display:flex; gap:2px; flex-wrap:nowrap; margin:0; padding:0;
+  /* Pico ставит nav { justify-content: space-between }. Вместе с flex-grow пункты
+     разъезжаются на всю ширину экрана. Держим их пачкой, пустое место — у .sp. */
+  flex:0 0 auto; justify-content:flex-start; min-width:max-content; overflow:visible;
+}
+header nav a {
+  padding:6px 7px; color:var(--muted); font-size:12.5px; font-weight:500;
+  border-radius:var(--radius-pill); text-decoration:none; white-space:nowrap;
+}
+header nav a:hover { background:var(--panel3); color:var(--text); text-decoration:none; }
+header nav a.on { background:var(--accent-bg); color:var(--accent); font-weight:600; }
+header nav a.nav-add { color:var(--accent); font-weight:600; }
+header nav a.nav-add:hover { background:var(--accent-bg); color:var(--accent); }
+header .sp { flex:1 1 auto; }
+/* Настройки и справка — правее, тише: ежедневные разделы остаются первыми. */
+header nav.nav-tools { flex:0 0 auto; overflow:visible; }
+header nav.nav-tools a { color:var(--muted); font-size:12.5px; padding:5px 6px; }
+header nav.nav-tools a.on { color:var(--accent); background:var(--accent-bg); }
+
+header form.inline { display:flex; gap:6px; align-items:center; margin:0; flex:0 0 auto; }
+header form.inline input { width:124px; margin:0; }
+header #clk { white-space:nowrap; color:var(--muted2); font-size:12.5px;
+              font-variant-numeric:tabular-nums; }
+/* Меню важнее часов: когда места мало, часы уходят первыми, а не пункты меню. */
+@media (max-width:1440px) { header #clk { display:none; } }
+header > .small { color:var(--muted); }
+
+/* Ссылки: подчёркивание только при наведении, цвет — акцент. */
+a { color:var(--accent); }
+a:not([role=button]):not([class]) { text-decoration:none; }
+a:hover { text-decoration:underline; }
+
+/* 3. Заголовки и секции ---------------------------------------------------- */
+
+/* Заголовок раздела: подпись + линия до края. Так блоки читаются как разделы,
+   а не как ещё один абзац крупным шрифтом. */
+h2 {
+  display:flex; align-items:center; gap:10px;
+  font-size:13px; font-weight:650; color:var(--muted); text-transform:uppercase;
+  letter-spacing:.05em; margin:20px 0 10px;
+  scroll-margin-top:calc(var(--hdr-h) + 10px);
+}
+h2::after { content:""; flex:1 1 auto; min-width:20px; height:1px; background:var(--line); }
+h2:first-child { margin-top:0; }
+h2 .small, h2 .sub { text-transform:none; letter-spacing:0; font-weight:400; }
+h2 .bad, h2 .warn, h2 .ok { text-transform:none; letter-spacing:0; }
+
+/* Подзаголовок блока внутри раздела: «Похоже, не помечен аплинк — 14 порт(ов)».
+   Без правила такие заголовки брали вид у Pico и перебивали раздел размером. */
+h3 {
+  font-size:15px; font-weight:650; color:var(--text); text-transform:none;
+  letter-spacing:-.01em; margin:16px 0 8px;
+}
+h3 .small, h3 .sub { font-weight:400; }
+
+/* Подпись группы внутри раздела («Требует внимания») */
+.seclabel {
+  display:flex; align-items:center; gap:10px; margin:2px 0 6px;
+  font-size:12px; font-weight:700; color:var(--text);
+  text-transform:uppercase; letter-spacing:.06em;
+}
+.seclabel::after { content:""; flex:1 1 auto; height:1px; background:var(--line2); }
+
+.phead {
+  display:flex; align-items:flex-start; justify-content:space-between;
+  gap:16px; flex-wrap:wrap; margin:2px 0 16px;
+}
+.phead > div:first-child { min-width:0; }
+.phead h2, .phead .big {
+  display:block; margin:0; font-size:23px; font-weight:680; color:var(--text);
+  letter-spacing:-.02em; text-transform:none;
+}
+.phead h2::after { content:none; }
+.phead .sub, .phead .small { color:var(--muted); font-size:13px; font-weight:400; }
+.phead .row { gap:8px; flex-wrap:nowrap; }
+.phead .row form { width:auto; margin:0; display:flex; }
+.phead .row form button, .phead .row .btn2 { width:auto; flex:0 0 auto; }
+
+.crumbs { font-size:13px; color:var(--muted2); margin:0 0 10px; }
+.crumbs a { color:var(--muted2); text-decoration:none; }
+.crumbs a:hover { color:var(--accent); text-decoration:underline; }
+.crumbs .sep { color:#d0d5dd; }
+
+/* Секция: заголовок с линией и содержимое на белом. */
+.sect {
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--radius);
+  box-shadow:var(--shadow); margin:0 0 14px; overflow:hidden;
+}
+.sect > .sect-h {
+  display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+  padding:11px 16px; border-bottom:1px solid var(--line); background:var(--panel2);
+}
+.sect > .sect-h h2, .sect > .sect-h .big {
+  display:block; margin:0; font-size:14.5px; font-weight:650; text-transform:none;
+  letter-spacing:-.01em; color:var(--text);
+}
+.sect > .sect-h h2::after { content:none; }
+.sect > .sect-h .sp { flex:1 1 auto; }
+.sect > .sect-b { padding:12px 16px; }
+.sect > .sect-b > :last-child { margin-bottom:0; }
+.sect > .sect-b.flush { padding:0; }
+
+/* 4. Плашки, сводка -------------------------------------------------------- */
+
+.card {
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--radius);
+  box-shadow:var(--shadow); padding:14px 16px; margin:0 0 14px;
+}
+.card.bad  { border-color:var(--bad-line);  background:var(--bad-bg); }
+.card.warn { border-color:var(--warn-line); background:var(--warn-bg); }
+.card.ok   { border-color:var(--ok-line);   background:var(--ok-bg); }
+.card.bad, .card.warn, .card.ok { color:var(--text); }
+/* .ok/.bad/.warn — короткие метки (nowrap + inline-block). На карточке с тем же
+   классом предупреждение становилось одной непереносимой строкой и уезжало за край. */
+.card.ok, .card.bad, .card.warn {
+  display:block; white-space:normal; overflow-wrap:break-word;
+  font-size:inherit; font-weight:inherit; line-height:inherit;
+  padding:14px 16px;
+}
+.card .big { font-size:16px; font-weight:650; margin:0 0 8px; }
+/* Заголовок внутри плашки (вход, предупреждения) — обычный, без «разделителя»:
+   линия до края плашки выглядит как обрезанный блок. */
+.card h2, .empty h2, .modal-box h2 {
+  display:block; font-size:16px; font-weight:650; color:var(--text);
+  text-transform:none; letter-spacing:-.01em; margin:0 0 8px;
+}
+.card h2::after, .empty h2::after, .modal-box h2::after { content:none; }
+.card > div { margin:3px 0; }
+
+/* Пустое состояние: одна строка по центру, без «нагромождения». */
+.empty {
+  background:var(--panel); border:1px dashed var(--line2); border-radius:var(--radius);
+  padding:22px 16px; text-align:center; color:var(--muted); font-size:13px;
+}
+.empty a { font-weight:600; }
+
+.infostrip {
+  display:flex; flex-wrap:nowrap; gap:0; align-items:stretch; overflow-x:auto;
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--radius);
+  box-shadow:var(--shadow); padding:12px 14px; margin:0 0 12px;
+}
+.infostrip .item {
+  display:flex; flex-direction:column; gap:2px;
+  flex:1 1 auto; min-width:max-content;
+  padding:2px 16px 2px 0; border-radius:var(--radius-sm);
+}
+.infostrip .item + .item { box-shadow:inset 1px 0 0 var(--line); padding-left:16px; }
+.infostrip .lab { color:var(--muted); font-size:12.5px; white-space:nowrap; }
+.infostrip .val { font-size:22px; font-weight:680; color:var(--text);
+                  font-variant-numeric:tabular-nums; letter-spacing:-.02em; }
+.infostrip .item.good .val { color:var(--ok); }
+.infostrip .item.alarm .val { color:var(--bad); }
+.infostrip a.item { color:inherit; text-decoration:none; }
+.infostrip a.item:hover .val { color:var(--accent-h); }
+.infostrip a.item:hover .lab { text-decoration:underline; }
+.infostrip a.item.on { background:var(--accent-bg); box-shadow:0 0 0 1px var(--accent-line) inset; }
+.infostrip a.item.on .val { color:var(--accent-h); }
+.infostrip .sepv { width:1px; background:var(--line); margin:2px 4px; }
+
+/* Мелкая служебная строка под сводкой (время данных, подсказка). */
+.fresh { color:var(--muted); font-size:13px; margin:-4px 0 16px; }
+.fresh b { font-weight:600; color:var(--muted); }
+
+/* 5. Метки, отбор, значки состояния ---------------------------------------- */
+
+.chips { display:flex; flex-wrap:wrap; gap:6px 8px; align-items:center; }
+.chips .lead { color:var(--muted); font-size:12.5px; margin-right:2px; }
+
+.chip {
+  display:inline-flex; align-items:center; gap:4px;
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--radius-pill);
+  padding:4px 12px; font-size:13px; color:var(--text); text-decoration:none;
+  line-height:20px; white-space:nowrap;
+}
+a.chip:hover { border-color:var(--line2); background:var(--panel3); text-decoration:none; }
+.chip b { font-variant-numeric:tabular-nums; font-weight:680; }
+.chip .k { min-width:0; margin-right:4px; font-size:12px; color:var(--muted); }
+.chip.ok   { background:var(--ok-bg);   border-color:var(--ok-line);   color:var(--ok); }
+.chip.bad  { background:var(--bad-bg);  border-color:var(--bad-line);  color:var(--bad); }
+.chip.warn { background:var(--warn-bg); border-color:var(--warn-line); color:var(--warn); }
+.chip.on   { background:var(--accent-bg); border-color:var(--accent-line);
+             color:var(--accent); font-weight:650; }
+.chip a { color:inherit; }
+td .chip { white-space:nowrap; }
+/* Вторичные факты карточки: без рамки, чтобы не спорили с ЛС / MAC / состоянием. */
+.chip.sec, .chips.sec .chip {
+  background:transparent; border:0; padding:0 2px; color:var(--muted); font-size:12.5px;
+}
+.chips.sec { gap:6px 16px; }
+.chips.sec .chip + .chip { box-shadow:inset 1px 0 0 var(--line); padding-left:12px; }
+.phead .chips.pri { margin-top:8px; }
+/* Факты карточки — строкой, без рамок; состояние остаётся плашкой. */
+.chips.pri { gap:4px 14px; }
+.chips.pri .chip:not(.ok):not(.bad):not(.warn) {
+  background:transparent; border-color:transparent; padding-left:2px; padding-right:2px;
+}
+.ident .ok, .ident .bad, .ident .warn {
+  font-size:13px; padding:2px 10px;
+}
+
+/* Значки состояния: цвет текста + мягкий фон вместо залитой плашки. */
+.ok, .bad, .warn, .wait {
+  display:inline-block; padding:1.5px 8px; border-radius:var(--radius-pill);
+  font-size:12px; font-weight:600; line-height:19px; white-space:nowrap;
+}
+.ok   { color:var(--ok);   background:var(--ok-bg);   box-shadow:0 0 0 1px var(--ok-line) inset; }
+.bad  { color:var(--bad);  background:var(--bad-bg);  box-shadow:0 0 0 1px var(--bad-line) inset; }
+.warn { color:var(--warn); background:var(--warn-bg); box-shadow:0 0 0 1px var(--warn-line) inset; }
+.wait { color:var(--info); background:var(--info-bg); box-shadow:0 0 0 1px var(--info-line) inset; }
+
+/* Уровни оптики и прочие короткие метки. */
+.lvl {
+  display:inline-block; padding:1.5px 8px; border-radius:var(--radius-pill);
+  font-size:12px; line-height:19px; white-space:nowrap;
+  background:var(--panel3); color:var(--muted);
+}
+.lvl.ok   { background:var(--ok-bg);   color:var(--ok); }
+.lvl.warn { background:var(--warn-bg); color:var(--warn); }
+.lvl.bad  { background:var(--bad-bg);  color:var(--bad); }
+
+/* «Подробнее» — маленький кружок с пояснением в подсказке. */
+.info {
+  display:inline-flex; align-items:center; justify-content:center;
+  width:14px; height:14px; border-radius:2px; background:var(--panel3);
+  color:var(--muted); font-size:10.5px; font-style:italic; cursor:help;
+  vertical-align:-2px; margin-left:3px; box-shadow:0 0 0 1px var(--line) inset;
+}
+.info:hover { background:var(--accent-bg); color:var(--accent); }
+
+/* 6. Таблицы --------------------------------------------------------------- */
+
+/* Таблица с рамкой. Прокрутка вбок — у обёртки .tw (её ставит скрипт страницы), а не
+   у самой таблицы: при прокрутке самой таблицы строки не растягивались на всю ширину и
+   справа оставалась полоса пустого места, как будто таблица обрезана. */
+main table {
+  width:100%; min-width:100%; margin:0 0 16px; border-collapse:collapse;
+  font-size:14px;
+}
+.tw {
+  overflow-x:auto; -webkit-overflow-scrolling:touch;
+  max-width:100%; min-width:0;
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--radius);
+  box-shadow:var(--shadow); margin:0 0 16px;
+}
+.tw > table { margin:0; }
+main table.form { min-width:0; }
+main table th {
+  position:sticky; top:0; z-index:1;
+  background:var(--panel2); color:var(--muted);
+  font-size:12.5px; font-weight:600; letter-spacing:.02em; text-transform:uppercase;
+  text-align:left; padding:10px 14px; border-bottom:1px solid var(--line);
+  white-space:nowrap;
+}
+/* Колонки со свободным текстом (адрес, название модели) переносятся по словам: иначе
+   длинная строка растягивает таблицу шире страницы и последние столбцы уезжают за край. */
+main table td.addr  { max-width:215px; white-space:normal; line-height:1.35; }
+/* Имя абонента с лицевым счётом и телефоном: переносится, иначе один длинный ФИО
+   тянет столбец на всю строку поиска. */
+main table td.who   { max-width:230px; white-space:normal; line-height:1.35; }
+/* Текст «в несколько строк» внутри ячейки (терминал абонента, детали): переносим,
+   ширину ограничиваем — иначе одна ячейка растягивает таблицу за полосу. */
+.freetxt { max-width:280px; white-space:normal; line-height:1.4; }
+.freetxt .term-id { margin:0 0 4px; font-weight:600; }
+.freetxt .k, main table td .freetxt .k {
+  display:inline-block; min-width:9.5em; margin-right:12px;
+  font-size:12px; color:var(--muted); font-weight:500;
+}
+.card.ident > .phead { margin:0; }
+.card.ident .big { font-size:20px; line-height:1.25; }
+.ident .facts {
+  display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));
+  gap:12px 22px; margin-top:12px; padding-top:12px; border-top:1px solid var(--line);
+}
+.ident .facts .lab { color:var(--muted); font-size:12px; margin:0 0 2px; min-width:0; }
+.ident .facts .val { font-size:14.5px; font-weight:600; color:var(--text); line-height:1.35; }
+.ident .facts .wide { grid-column:1 / -1; }
+.ident .phead .sub { margin-top:6px; }
+.fixline { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-top:8px; }
+.fixline form { margin:0; flex:0 0 auto; }
+.chip.sec a { color:inherit; text-decoration:none; }
+.chip.sec a:hover { text-decoration:underline; }
+main table td.model { max-width:300px; white-space:normal; line-height:1.35; }
+
+/* Разделитель групп в таблице: «не отвечают» отделяет проблемные записи от остальных,
+   чтобы их было видно глазами, а не чтением столбца состояния. */
+main table tr.rowlab td {
+  background:var(--panel3); color:var(--muted); font-size:12px; font-weight:660;
+  text-transform:uppercase; letter-spacing:.05em; padding:7px 14px; white-space:nowrap;
+}
+main table td {
+  padding:10px 12px; border-bottom:1px solid #f1f3f5; vertical-align:middle;
+  background:var(--panel);
+}
+main table tr:last-child td { border-bottom:0; }
+main table tr:nth-child(even) td { background:#fcfcfd; }
+main table tr:hover td { background:var(--accent-bg); }
+main table.form th { width:190px; white-space:normal; text-transform:none;
+                     font-size:13px; background:transparent; }
+main table.form td { background:transparent; }
+
+/* Заголовок-ссылка: сортировка по столбцу. */
+th.th-sort { padding:0; }
+th.th-sort > a {
+  display:block; padding:10px 14px; color:inherit; text-decoration:none; font-weight:inherit;
+  font-size:inherit; letter-spacing:inherit; text-transform:inherit;
+}
+th.th-sort > a:hover { color:var(--accent-h); text-decoration:none; background:var(--panel3); }
+th.th-sort a.on { color:var(--accent); }
+
+.mono, .ip, .mac {
+  font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size:13.5px; letter-spacing:-.01em;
+}
+.num { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+th.num { text-align:right; }
+.nowrap { white-space:nowrap; }
+.small { color:var(--muted); font-size:13px; }
+.k { color:var(--muted); display:inline-block; min-width:175px; }
+.grid2 .k { display:block; min-width:0; margin:0 0 2px; }
+main table.kv { min-width:0; width:100%; }
+.hint { color:var(--muted2); font-size:12.5px; margin-top:2px; }
+.auto { color:var(--ok); font-size:13px; font-weight:600; }
+.nml, .objk, .ln, .ln .lvl { line-height:20px; }
+/* Имя абонента и адрес в карточке OLT — свободный текст: переносим по словам, иначе
+   строка таблицы (401 терминал) растягивает её на 1.6 тыс. px и всё уезжает за край. */
+.nml { max-width:250px; white-space:normal; }
+/* Место подключения устройства: длинное имя коммутатора обрезаем с многоточием —
+   полное имя и порт есть в подсказке. */
+main table td.where { max-width:165px; overflow:hidden; text-overflow:ellipsis;
+  white-space:nowrap; }
+main table td.free { max-width:250px; white-space:normal; line-height:1.35; }
+.objk { font-size:11.5px; }
+.ln .lvl { padding:0 6px; }
+/* «Видели» / «Последний раз»: дата с подсветкой свежести без плашки. */
+.seen { color:var(--muted); font-size:12.5px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.seen.ok { color:var(--ok); font-weight:600; }
+.seen.warn { color:var(--warn); font-weight:600; }
+.seen.bad { color:var(--bad); font-weight:600; }
+.assets-name { overflow-wrap:normal; word-break:keep-all; }
+a.editasset { text-decoration:none; font-size:15px; color:var(--muted); }
+a.editasset:hover { color:var(--accent); text-decoration:none; }
+td .link { font-size:15px; }
+
+/* Таблица «подпись — значение»: компактно, подпись не тянется. */
+table.kv, main table.kv {
+  width:100%; min-width:0; display:table; table-layout:fixed; margin:10px 0 0;
+  background:transparent; border:0; box-shadow:none;
+}
+main table.kv td,
+main table.kv tr:nth-child(even) td,
+main table.kv tr:hover td {
+  background:transparent; border:0; padding:6px 12px 6px 0; vertical-align:top;
+}
+table.kv td { border:0; padding:6px 12px 6px 0; vertical-align:top; line-height:1.5;
+              background:transparent; }
+table.kv td.k, main table.kv td.k {
+  color:var(--muted); white-space:nowrap; width:148px; min-width:0; font-size:12.5px;
+  display:table-cell; background:transparent; box-shadow:none; padding:6px 12px 6px 0;
+  font-weight:500;
+}
+td .k { min-width:0; margin-right:7px; }
+/* Подписи терминала в карточке абонента: «Расстояние» не должно слипаться со значением.
+   Правило td .k обнуляет min-width, поэтому здесь оно задано ещё раз, точнее. */
+main table td .freetxt .k { min-width:9.5em; margin-right:12px; }
+table.kv .legend { color:var(--muted); font-size:12px; margin-top:2px; }
+table.kv tr[hidden], main table.kv tr[hidden] { display:none !important; }
+
+/* 7. Формы, фильтры, кнопки ------------------------------------------------ */
+
+label { display:block; color:var(--muted); font-size:13px; }
+label input:not([type=checkbox]):not([type=radio]), label select { width:100%; margin-top:4px; }
+/* Флажок 18px во всей панели: width:auto снимал размер с appearance:none, и галочка
+   превращалась в точку — по «проверять пингом» не было видно, включено или нет. */
+label input[type=checkbox], label input[type=radio] {
+  width:18px; height:18px; flex:0 0 auto; margin:0 7px 0 0; vertical-align:-3px;
+}
+.row label { display:inline-flex; align-items:center; }
+.row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+/* Pico ставит полям width:100% — в строке поиска кнопки уезжают на вторую линию. */
+form.row { flex-wrap:nowrap; }
+form.row > input:not([type=hidden]),
+form.row > select {
+  width:auto; flex:1 1 auto; min-width:0;
+}
+form.row > button, form.row > .btn2, form.row > a {
+  width:auto; flex:0 0 auto; white-space:nowrap;
+}
+.grid2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px 16px; }
+
+input:not([type=checkbox]):not([type=radio]), select, textarea {
+  margin-bottom:0; height:36px; font-size:14px;
+}
+select { height:36px; padding-right:1.6rem; }
+textarea { height:auto; min-height:64px; }
+
+/* Плашка фильтров: белая карточка, подписи мелким, поля в ряд.
+   В списках оборудования контейнер называется .filters (сетка), в справочнике — .filt
+   (гибкая строка): правила держим вместе, иначе один из двух списков «рассыпается»
+   в столбец на всю ширину. */
+.filt, .filters {
+  display:flex; gap:10px 12px; flex-wrap:wrap; align-items:flex-end;
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--radius);
+  box-shadow:var(--shadow); padding:12px 14px; margin:0 0 14px;
+}
+.filters { display:flex; flex-wrap:wrap; }
+.filt > label, .filters > label { flex:0 0 auto; min-width:132px; font-size:12.5px; }
+.filters > label, .filters > label > input, .filters > label > select { min-width:0; }
+.filters button, .filt button { width:auto; }
+/* Список оборудования: один ряд. Поиск короткий — н.п. важнее ширины поля. */
+.filters.devices {
+  display:flex; flex-wrap:wrap; gap:10px 12px; align-items:flex-end;
+}
+.filters.devices > label.q { flex:0 0 180px; min-width:160px; max-width:180px; }
+.filters.devices.people > label.q { flex:1 1 280px; max-width:420px; }
+.filters.devices > label.fnasp { flex:1 1 220px; min-width:180px; max-width:280px; }
+.filters.devices > label.q input,
+.filters.devices > label.fnasp select { width:100%; }
+.filters.devices > label:not(.q):not(.fnasp) { flex:0 1 140px; min-width:120px; }
+.filters.devices > label { margin-bottom:0; }
+.filters.devices > .fbtns { margin:0; align-self:flex-end; }
+.filters.devices > .fbtns button { margin:0; }
+.filters.devices > .faddr {
+  flex:1 1 100%; display:flex; flex-wrap:wrap; gap:10px 14px; margin:0;
+}
+.filters.devices > .faddr > label { flex:1 1 180px; min-width:140px; max-width:280px; }
+td.who a { font-weight:650; }
+td.place { white-space:nowrap; line-height:1.35; }
+td.place .where-line { display:inline-flex; gap:8px; align-items:baseline; }
+td.place .where-line .sep { color:var(--muted); }
+td.place .chip { white-space:nowrap; }
+/* Поиск абонентов — главная задача страницы: поле занимает ряд, адрес — второй уровень. */
+form.filt.search-hero {
+  display:grid; grid-template-columns:minmax(240px, 1fr) auto; gap:10px 12px;
+  align-items:end;
+}
+form.filt.search-hero > label.q { min-width:0; flex:none; width:auto; }
+form.filt.search-hero > label.q input { width:100%; min-width:0; }
+form.filt.search-hero > .fbtns { margin:0; align-self:end; }
+form.filt.search-hero > .filt-addr { grid-column:1 / -1; margin:0; }
+.filters > details.filt-addr { flex:1 1 100%; width:100%; }
+details.filt-addr,
+details.filt-addr summary,
+details.filt-addr[open] summary {
+  background:none; border:0; padding:0; margin:0; box-shadow:none;
+  color:var(--muted); font-size:13px; font-weight:400;
+}
+details.filt-addr summary {
+  cursor:pointer; list-style:none; display:inline; width:auto;
+}
+details.filt-addr summary::-webkit-details-marker { display:none; }
+details.filt-addr summary::after { content:none; }
+details.filt-addr summary:hover { color:var(--accent); }
+details.filt-addr > .row { margin-top:10px; gap:10px 14px; }
+details.filt-addr > .row > label { min-width:160px; flex:1 1 160px; }
+.filt input, .filt select, .filters input, .filters select {
+  width:auto; min-width:0; margin-top:4px;
+}
+.filters input, .filters select { width:100%; }
+.filters .fbtns { display:flex; gap:8px; align-items:center; }
+.filt form, .filt a { margin:0; }
+.filt button { width:auto; }
+.filt .fbtns { display:flex; gap:8px; }
+.filt .fadd { display:block; margin-top:4px; text-align:center; white-space:nowrap; }
+
+.frm {
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--radius);
+  box-shadow:var(--shadow); padding:6px 16px; margin:0 0 14px;
+}
+.frow { display:flex; gap:16px; padding:10px 0; border-bottom:1px solid #f1f3f5; }
+.frow:last-child { border-bottom:0; }
+.fk { width:190px; flex:0 0 190px; color:var(--text); font-weight:600; font-size:13.5px; padding-top:8px; }
+.fv { flex:1 1 auto; min-width:0; }
+.fv input[type=text], .fv input:not([type]) { max-width:520px; width:100%; }
+.fhint { color:var(--muted2); font-size:12px; margin-top:4px; }
+.req { color:var(--bad); }
+
+/* Раскрывающийся блок: второстепенные формы и пояснения не занимают экран. */
+details.fold {
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--radius);
+  box-shadow:var(--shadow); margin:0 0 14px; overflow:hidden;
+}
+details.fold > summary {
+  cursor:pointer; padding:12px 16px; font-size:13.5px; font-weight:600; color:var(--text);
+  list-style:none; display:flex; align-items:center; gap:9px; user-select:none;
+}
+details.fold > summary::-webkit-details-marker { display:none; }
+details.fold > summary::after { content:none; }
+details.fold > summary::before {
+  content:""; width:7px; height:7px; flex:0 0 auto;
+  border-right:2px solid var(--muted2); border-bottom:2px solid var(--muted2);
+  transform:rotate(-45deg); transition:transform .15s ease;
+}
+details.fold[open] > summary::before { transform:rotate(45deg); }
+details.fold > summary:hover { background:var(--panel3); }
+details.fold > summary .small { font-weight:400; }
+details.fold > .fold-b { padding:2px 16px 14px; border-top:1px solid var(--line); }
+details.more { margin-top:14px; }
+details.more summary { cursor:pointer; color:var(--accent); }
+
+/* Кнопки: основное действие — акцентом, остальное — белым. */
+button, [role=button], .btn, .btn2 {
+  height:36px; line-height:34px; padding-block:0; border-radius:var(--radius-sm);
+  font-size:13.5px; font-weight:550; white-space:nowrap;
+}
+.btn {
+  background:var(--accent); border:1px solid var(--accent); color:#fff;
+  padding-inline:14px;
+}
+.btn:hover { background:var(--accent-h); border-color:var(--accent-h); color:#fff;
+             text-decoration:none; }
+.btn2 {
+  background:var(--panel); border:1px solid var(--line2); color:#344054;
+  padding-inline:11px;
+}
+.btn2:hover { background:var(--panel3); border-color:#98a2b3; color:#1d2939;
+              text-decoration:none; }
+.btn2.on { background:var(--accent-bg); border-color:var(--accent-line);
+           color:var(--accent); font-weight:650; }
+/* Pico даёт кнопке с type="button" нижнее поле .75rem: в ряду она поднимается на 6px, и
+   «Сохранить» с «Отменой» встают на разной высоте. В ряду поле не нужно. */
+.row > button, .row > .btn, .row > .btn2, .row > [role=button],
+.modal-head > button, .modal-head > .btn2 { margin-bottom:0; }
+td .btn2 { white-space:nowrap; }
+button:focus-visible, .btn:focus-visible, .btn2:focus-visible {
+  outline:0; box-shadow:0 0 0 3px var(--pico-primary-focus);
+}
+.link { background:none; border:0; padding:0; color:var(--accent); cursor:pointer;
+        font:inherit; font-size:12.5px; height:auto; line-height:1.4; }
+.link:hover { color:var(--accent-h); text-decoration:underline; }
+
+.pager { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:10px 0 4px; }
+.pager .btn2 { padding:3px 10px; height:30px; line-height:28px; }
+.pager .small { margin-right:4px; }
+
+/* Выбор типа (справочник): кружки-переключатели. */
+.kindpick { display:flex; flex-wrap:wrap; gap:6px; }
+.kp {
+  display:inline-flex; align-items:center; border:1px solid var(--line2);
+  border-radius:var(--radius-pill); padding:4px 12px; font-size:12.5px; cursor:pointer;
+  background:var(--panel);
+}
+.kp:hover { border-color:var(--accent); }
+.kp.on { background:var(--accent-bg); border-color:var(--accent-line); color:var(--accent);
+         font-weight:650; }
+.kp input { position:absolute; opacity:0; width:0; height:0; padding:0; border:0; }
+.addr3 { display:flex; gap:10px; flex-wrap:wrap; }
+.addr3 label { flex:1 1 190px; font-size:11.5px; }
+.addr3 input { width:100%; }
+
+/* 8. Панели вывода и диагностика ------------------------------------------- */
+
+.diagcols { display:block; margin-top:12px; }
+#d_chart { grid-column:1 / -1; display:block; width:100%; height:220px; margin-top:10px; }
+.diagcols[hidden] { display:none !important; }
+.diagcols.has-log { display:grid; grid-template-columns:minmax(280px, 1fr) minmax(300px, 1.05fr);
+                    gap:16px; align-items:start; }
+@media (max-width:900px) { .diagcols.has-log { grid-template-columns:1fr; } }
+.diag-log[hidden] { display:none !important; }
+.pane { border:1px solid var(--line); border-radius:var(--radius-sm); background:var(--panel2); }
+.pane > .phead2 {
+  display:flex; justify-content:space-between; gap:8px; padding:7px 11px;
+  border-bottom:1px solid var(--line); font-size:12px; color:var(--muted);
+}
+.pane > .pout {
+  height:160px; overflow-y:auto; padding:8px 11px; font-size:12px; line-height:1.6;
+  white-space:pre-wrap; word-break:break-word;
+  font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.pane + .pane { margin-top:10px; }
+.pout > div { display:block; }
+.pout > div.bad { background:none; color:var(--bad); padding:0; border:0; box-shadow:none; }
+
+.uplbox {
+  max-height:320px; overflow:auto; border:1px solid var(--line);
+  border-radius:var(--radius-sm); padding:8px 10px; margin:8px 0 12px; background:var(--panel2);
+  display:grid; grid-template-columns:repeat(auto-fill, minmax(104px, 1fr)); gap:2px 6px;
+  align-content:start;
+}
+/* Галочка аплинка: квадрат 16px и подсветка всей ячейки при выборе. Pico сжимал флажок до
+   4px (width:auto снимал размер), и выбранный порт было не отличить от пустого. */
+.upl {
+  display:flex; align-items:center; gap:6px; margin:0; padding:4px 7px; color:inherit;
+  border:1px solid transparent; border-radius:var(--radius-sm);
+  font-size:13px; white-space:nowrap; overflow:hidden; cursor:pointer;
+}
+.upl:hover { background:var(--panel3); }
+.upl input[type=checkbox] { width:18px; height:18px; min-width:18px; margin:0; flex:0 0 auto; }
+.upl .mono { overflow:hidden; text-overflow:ellipsis; }
+.upl:has(input:checked) { background:var(--accent-bg); border-color:var(--accent-line); color:var(--accent); }
+.upl:has(input:checked) .mono { font-weight:650; }
+/* Действия справочника — слабо видны в строке, ярче при наведении. */
+.assets-name .editasset, .assets-name form { opacity:.25; transition:opacity .1s; }
+tr:hover .assets-name .editasset, tr:hover .assets-name form { opacity:1; }
+
+/* Поиск: две строки на имя и адрес, статус — короткой меткой. */
+.people td.who a { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.people td.who { line-height:1.35; }
+.people .clamp2 { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.st { display:inline-block; padding:1px 7px; border:1px solid var(--line); border-radius:2px;
+      font-size:12px; font-weight:650; line-height:18px; white-space:nowrap; }
+.st.ok { border-color:var(--ok-line,#abefc6); }
+.st.bad { border-color:var(--bad-line,#fecdca); }
+.st.warn { border-color:var(--warn-line,#fedf89); }
+tr.rowlink { cursor:pointer; }
+
+/* Порт в таблице: видно, что открывается. */
+a.portlink, a.portlink:visited {
+  color:var(--accent); text-decoration:none; border-bottom:1px dotted var(--accent-line);
+}
+a.portlink:hover { color:var(--accent-h); border-bottom-color:var(--accent-h); }
+a.portlink .small { color:var(--muted); }
+
+/* Отбор терминалов в карточке OLT. */
+.onufilter { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:10px 0 8px; }
+.onufilter .btn2.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+.onufilter #onucount { color:var(--muted); font-size:12.5px; }
+
+.diagrow { align-items:center; flex-wrap:wrap; gap:8px; }
+.diagrow label { display:inline-flex; align-items:center; gap:6px; margin:0; font-size:12.5px; }
+.diagrow label input { width:auto; min-width:160px; margin:0; }
+
+/* 9. Окна ------------------------------------------------------------------ */
+
+.modal {
+  position:fixed; inset:0; background:rgba(16,24,40,.45);
+  display:flex; align-items:flex-start; justify-content:center;
+  padding:24px 16px; z-index:60; overflow:auto;
+  overscroll-behavior:contain;
+}
+.modal[hidden] { display:none; }
+.modal-box {
+  background:var(--panel); border:1px solid var(--line); border-radius:3px;
+  width:100%; max-width:960px; box-shadow:var(--shadow-lg);
+  max-height:calc(100vh - 48px); display:flex; flex-direction:column;
+}
+.modal-head {
+  display:flex; align-items:center; gap:10px; padding:10px 16px;
+  border-bottom:1px solid var(--line); background:var(--panel2);
+  flex:0 0 auto;
+}
+.modal-head b { font-size:14.5px; min-width:0; line-height:1.35; }
+.modal-body .portfact { margin:2px 0 12px; line-height:1.45; }
+.modal-body .portfact .sep { color:var(--muted); margin:0 7px; }
+.modal-head .sp { flex:1; }
+.modal-head .btn2 { height:32px; line-height:30px; padding-inline:12px; }
+.modal-body { padding:16px; overflow-y:auto; min-height:0; }
+.modal-body .phead { margin-top:0; }
+.modal-body .phead .big { font-size:18px; }
+body.modal-open { overflow:hidden; }
+
+/* 10. Узкий экран ---------------------------------------------------------- */
+
+@media (max-width:900px) {
+  .filt { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); }
+  .filters > label { flex:0 1 150px; }
+  .fk { width:130px; flex:0 0 130px; }
+}
+@media (max-width:760px) {
+  /* Шапка переносится: иначе поле поиска не уезжало на свою строку и сжималось
+     до одной иконки (гибкая основа 100% в нераспаковывающемся ряду). */
+  body > header { padding:8px 12px; gap:8px; min-height:48px; flex-wrap:wrap; white-space:normal; }
+  body > main { padding:14px 12px 40px; }
+  header nav { flex-wrap:nowrap; overflow-x:auto; max-width:100%; min-width:0; flex:1 1 100%;
+               scrollbar-width:none; }
+  header nav::-webkit-scrollbar { display:none; }
+  header nav a { padding:7px 10px; }
+  header .brand span { display:none; }
+  header .sp { display:none; }
+  header > .small { font-size:11px; }
+  header form.inline { order:9; flex:1 1 100%; }
+  header form.inline input { width:100%; }
+  .phead h2, .phead .big { font-size:18px; }
+  .infostrip { padding:10px 12px; }
+  .infostrip .item { min-width:max-content; flex:1 1 auto; padding-right:12px; }
+  .infostrip .item + .item { padding-left:12px; }
+  .infostrip .sepv { display:none; }
+  .k { min-width:0; display:block; }
+  .frm { padding:4px 12px; }
+  .frow { flex-direction:column; gap:4px; padding:9px 0; }
+  .fk { width:auto; flex:none; padding-top:0; }
+  .filt, .filters { grid-template-columns:1fr; }
+  .modal { padding:10px; }
+  .diagcols { gap:12px; }
+}

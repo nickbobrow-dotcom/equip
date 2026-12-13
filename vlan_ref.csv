@@ -1,0 +1,23 @@
+vlan;name;category;description;seen_on
+701;VLAN701;cameras;"камеры; не трогаем (правило владельца)";
+498;VLAN498;l2_channel;L2-канал для клиента (подтверждено владельцем);
+3402;VLAN3402;l2_channel;L2-канал для клиента (подтверждено владельцем);
+3404;VLAN3404;l2_channel;L2-канал для клиента (подтверждено владельцем);
+1;default;management;"служебный default; используется как управляющий";
+15;gost;subscriber;;
+20;lopuh;subscriber;;
+25;orgici;subscriber;;
+35;ozernoe;subscriber;;
+40;selco;subscriber;;
+44;gostilici_pon;subscriber;;
+45;vremena_goda;subscriber;;
+46;gostilici_pon;subscriber;;
+47;pet_predm;subscriber;;
+48;KP VIL-PARK;subscriber;;
+50;fauna_petrovskoe;subscriber;;
+55;klopici;subscriber;;
+200;kopore;subscriber;;
+201;begunici;subscriber;;
+202;globici;subscriber;;
+203;golubovici;subscriber;;
+204;Zimitici;subscriber;;
