@@ -42,6 +42,12 @@ echo "── схема (идемпотентно, без смены польз�
 "$ROOT/equipctl" init --no-admin --schema "$ROOT/schema.sql"
 
 echo "── перезапуск"
+if [ -f "$ROOT/.env" ]; then
+  # shellcheck disable=SC1091
+  set -a
+  . "$ROOT/.env"
+  set +a
+fi
 if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files equip-web.service >/dev/null 2>&1; then
   systemctl restart equip-web.service
 else
@@ -56,7 +62,7 @@ fi
 
 ok=0
 for _ in $(seq 1 40); do
-  if curl -fsS -m 3 http://127.0.0.1:9200/healthz >/dev/null 2>&1; then ok=1; break; fi
+  if curl -fsS -m 3 "http://127.0.0.1:${EQUIP_PORT:-9200}/healthz" >/dev/null 2>&1; then ok=1; break; fi
   sleep 2
 done
 if [ "$ok" = 1 ]; then

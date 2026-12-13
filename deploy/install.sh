@@ -94,8 +94,8 @@ else
 fi
 
 for _ in $(seq 1 30); do
-  if curl -fsS -m 3 http://127.0.0.1:9200/healthz >/dev/null 2>&1; then
-    echo "веб отвечает: http://127.0.0.1:9200/healthz"
+  if curl -fsS -m 3 "http://127.0.0.1:${EQUIP_PORT:-9200}/healthz" >/dev/null 2>&1; then
+    echo "веб отвечает: http://127.0.0.1:${EQUIP_PORT:-9200}/healthz"
     break
   fi
   sleep 2
