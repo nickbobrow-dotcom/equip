@@ -28,6 +28,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -619,7 +620,7 @@ def _nav_of(path: str) -> tuple[str, list[tuple[str, str]]]:
         return "bras", []
     if path == "/service":
         return "service", []
-    if path == "/settings":
+    if path in ("/settings", "/bootstrap"):
         return "service", [("Обслуживание", "service")]
     if path == "/modules":
         return "service", [("Обслуживание", "service")]
@@ -2943,8 +2944,8 @@ def settings_html(conn, note: str = "") -> str:
     has_modules = bool(modreg.all_modules())
     out = ['<div class="phead"><div><div class="big">Настройки</div>'
            '<div class="small">Интеграции и сбор</div></div>'
-           + ('<div class="row"><a class="btn2" href="modules">Модули</a></div>'
-              if has_modules else '') + '</div>']
+           '<div class="row"><a class="btn2" href="bootstrap">Пути установки</a>'
+           + ('<a class="btn2" href="modules">Модули</a>' if has_modules else '') + '</div></div>']
     if note:
         out.append(f'<div class="card ok">{esc(note)}</div>')
     out.append('<form method="post" action="settings/save" class="frm">')
@@ -2997,6 +2998,141 @@ def settings_html(conn, note: str = "") -> str:
     out.append('<div class="row" style="margin:10px 0 20px">'
                '<button class="btn">Сохранить</button></div></form>')
     return "\n".join(out)
+
+
+def _copy_database(src: str, dst: str) -> str:
+    """Копирует базу перед сменой пути; существующий файл не перезаписывает."""
+    src_abs, dst_abs = os.path.abspath(src), os.path.abspath(dst)
+    if src_abs == dst_abs:
+        return ""
+    if not os.path.isfile(src_abs):
+        return f"Текущая база не найдена: {src_abs}"
+    if os.path.exists(dst_abs):
+        return f"Файл уже существует: {dst_abs}"
+    parent = os.path.dirname(dst_abs)
+    try:
+        os.makedirs(parent, mode=0o750, exist_ok=True)
+        source = sqlite3.connect(src_abs, timeout=30)
+        target = sqlite3.connect(dst_abs, timeout=30)
+        try:
+            source.backup(target)
+            check = target.execute("PRAGMA integrity_check").fetchone()
+            if not check or check[0] != "ok":
+                raise sqlite3.DatabaseError("integrity_check не прошёл")
+        finally:
+            target.close()
+            source.close()
+        os.chmod(dst_abs, 0o600)
+    except (OSError, sqlite3.Error) as exc:
+        try:
+            if os.path.exists(dst_abs):
+                os.unlink(dst_abs)
+        except OSError:
+            pass
+        return f"Не удалось скопировать базу: {exc}"
+    return ""
+
+
+def _bootstrap_values() -> dict[str, str]:
+    """Текущие bootstrap-пути в виде, который видит панель."""
+    return {
+        "EQUIP_DB": config.db_path(),
+        "EQUIP_DATA": config.data_dir(),
+        "EQUIP_LOG_DIR": config.log_dir(),
+        "EQUIP_SCHEMA": config.env_value("EQUIP_SCHEMA")[0] or config.project_file("schema.sql"),
+        "EQUIP_SESSION_KEY": config.session_key(),
+        "EQUIP_ADDRESSES_MAP": config.env_value("EQUIP_ADDRESSES_MAP")[0],
+    }
+
+
+def bootstrap_html(note: str = "", bad: bool = False) -> str:
+    """Пути, которые читаются до подключения к базе: правятся только через .env."""
+    out = ['<div class="phead"><div><div class="big">Пути установки</div>'
+           '<div class="small">Bootstrap: применяются после перезапуска</div></div>'
+           '<div class="row"><a class="btn2" href="settings">Настройки</a></div></div>']
+    if note:
+        out.append(f'<div class="card {"bad" if bad else "ok"}">{esc(note)}</div>')
+    out.append('<form method="post" action="bootstrap/save" class="frm">')
+    out.append('<h2>Файлы и каталоги</h2><div class="card">'
+               '<div class="small">Меняются в .env. База при смене пути копируется; '
+               'остальные файлы не переносятся.</div>')
+    fields = [
+        ("EQUIP_DB", "База SQLite", "Файл базы; при смене создаётся копия."),
+        ("EQUIP_DATA", "Каталог данных", "Выгрузки, снимки, служебные файлы."),
+        ("EQUIP_LOG_DIR", "Каталог журналов", "Куда пишут крон и шейпер."),
+        ("EQUIP_SCHEMA", "Схема", "schema.sql для миграций."),
+        ("EQUIP_SESSION_KEY", "Ключ сессии", "Файл подписи входа в панель."),
+        ("EQUIP_ADDRESSES_MAP", "Карта адресов", "Необязательная старая выгрузка."),
+    ]
+    values = _bootstrap_values()
+    for key, label, help_text in fields:
+        out.append(f'<div class="frow"><div class="fk" title="{esc(help_text)}">{esc(label)}</div>'
+                   f'<div class="fv"><input type="text" name="b:{key}" '
+                   f'value="{esc(values.get(key, ""))}" autocomplete="off">'
+                   f'<div class="small">{esc(help_text)}</div></div></div>')
+    out.append('</div><div class="row" style="margin:10px 0 20px">'
+               '<button class="btn">Сохранить и перезапустить</button></div></form>')
+    return "\n".join(out)
+
+
+def _bootstrap_save(values: dict[str, str]) -> str:
+    """Проверяет и применяет bootstrap-пути; возвращает текст ошибки или пустоту."""
+    keys = ("EQUIP_DB", "EQUIP_DATA", "EQUIP_LOG_DIR", "EQUIP_SCHEMA",
+            "EQUIP_SESSION_KEY", "EQUIP_ADDRESSES_MAP")
+    clean: dict[str, str] = {}
+    for key in keys:
+        raw = (values.get(key) or "").strip()
+        if raw:
+            if not os.path.isabs(raw):
+                return f"{key}: нужен абсолютный путь"
+            clean[key] = os.path.abspath(raw)
+        elif key in ("EQUIP_DB", "EQUIP_SCHEMA", "EQUIP_SESSION_KEY"):
+            return f"{key}: путь не задан"
+        else:
+            clean[key] = ""
+    schema = clean["EQUIP_SCHEMA"]
+    if not os.path.isfile(schema):
+        return f"Схема не найдена: {schema}"
+    if clean.get("EQUIP_ADDRESSES_MAP") and not os.path.isfile(clean["EQUIP_ADDRESSES_MAP"]):
+        return f"Карта адресов не найдена: {clean['EQUIP_ADDRESSES_MAP']}"
+    current_db = config.db_path()
+    err = _copy_database(current_db, clean["EQUIP_DB"])
+    if err:
+        return err
+    for key in ("EQUIP_DATA", "EQUIP_LOG_DIR"):
+        path = clean.get(key)
+        if path:
+            try:
+                os.makedirs(path, mode=0o750, exist_ok=True)
+            except OSError as exc:
+                return f"{key}: {exc}"
+    current_key = config.session_key()
+    new_key = clean["EQUIP_SESSION_KEY"]
+    if os.path.abspath(current_key) != os.path.abspath(new_key):
+        try:
+            os.makedirs(os.path.dirname(new_key), mode=0o750, exist_ok=True)
+            if os.path.isfile(current_key) and not os.path.exists(new_key):
+                with open(current_key, "rb") as src, open(new_key, "wb") as dst:
+                    dst.write(src.read())
+                os.chmod(new_key, 0o600)
+        except OSError as exc:
+            return f"EQUIP_SESSION_KEY: {exc}"
+    try:
+        config.update_env(clean)
+    except OSError as exc:
+        return f".env: {exc}"
+    return ""
+
+
+def _restart_soon() -> None:
+    """Даёт ответу уйти клиенту и перезапускает процесс с новым .env без простоя."""
+    def later():
+        time.sleep(2)
+        try:
+            os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)] + sys.argv[1:])
+        except OSError:
+            os.kill(os.getpid(), signal.SIGTERM)
+    threading.Thread(target=later, daemon=True).start()
 
 
 def monitor_html(conn, unk_days: int = 1, unk_random: bool = False) -> str:
@@ -7114,6 +7250,19 @@ class Handler(BaseHTTPRequestHandler):
                 self._redirect(f"device?id={did}")
                 return
 
+            if path == "/bootstrap/save":
+                _keys = ("EQUIP_DB", "EQUIP_DATA", "EQUIP_LOG_DIR", "EQUIP_SCHEMA",
+                         "EQUIP_SESSION_KEY", "EQUIP_ADDRESSES_MAP")
+                _values = {k: field("b:" + k) for k in _keys}
+                _err = _bootstrap_save(_values)
+                if _err:
+                    self._redirect("bootstrap?err=" + urllib.parse.quote(_err))
+                else:
+                    self._redirect("bootstrap?ok=" + urllib.parse.quote(
+                        "Пути сохранены; сервис перезапускается"))
+                    _restart_soon()
+                return
+
             if path == "/settings/save":
                 _values = {}
                 for _spec in st.all_settings():
@@ -7393,6 +7542,14 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     _m = modreg.get(_code)
                     self._send(page(_m.title if _m else "Модуль", _body))
+                return
+
+            if path == "/bootstrap":
+                _note = ((qs.get("ok") or [""])[0] or "").strip()
+                _err = ((qs.get("err") or [""])[0] or "").strip()
+                if _err and not _note:
+                    _note = _err
+                self._send(page("Пути установки", bootstrap_html(_note, bool(_err))))
                 return
 
             if path == "/settings":
