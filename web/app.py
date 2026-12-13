@@ -2967,7 +2967,6 @@ def settings_html(conn, note: str = "") -> str:
     if note:
         out.append(f'<div class="card ok">{esc(note)}</div>')
     out.append('<form method="post" action="settings/save" class="frm">')
-    out.append('<div class="row" style="margin:0 0 4px"><button class="btn">Сохранить</button></div>')
     for code, label, hint, items in st.grouped():
         if not items:
             continue

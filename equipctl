@@ -1,23 +1,33 @@
 #!/usr/bin/env python3
-"""Служебная утилита установки: настройки без захода в браузер.
+"""Служебная утилита установки: настройки, инициализация и расписание.
 
   equipctl settings list [--group billing]
   equipctl settings get billing.bridge_url
-  equipctl settings set collect.concurrency 4
-  equipctl settings env
+  equipctl settings set billing.bridge_url http://...
+  equipctl init --admin-password '...'
+  equipctl doctor
+  equipctl backup
+  equipctl schedule render --format cron
+  equipctl schedule render --format systemd --out /etc/systemd/system
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
+import secrets
+import shutil
+import socket
 import sqlite3
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config  # noqa: E402
 import settings_schema as st  # noqa: E402
 
 config.load_env()
+ROOT = os.path.dirname(os.path.abspath(__file__))
 
 
 def db_path(arg: str | None) -> str:
@@ -30,13 +40,155 @@ def connect(path: str) -> sqlite3.Connection:
     return conn
 
 
-def cmd_list(conn: sqlite3.Connection, group: str) -> int:
-    for code, label, _hint, items in st.grouped():
-        if group and code != group:
-            continue
-        print(f"[{label}]")
-        for spec in items:
-            print(f"  {spec.key} = {st.masked(conn, spec.key)}")
+def hash_pw(pw: str) -> str:
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), 120_000).hex()
+    return f"pbkdf2${salt}${digest}"
+
+
+def cmd_settings(conn: sqlite3.Connection, args) -> int:
+    if args.action == "list":
+        for code, label, _hint, items in st.grouped():
+            if args.group and code != args.group:
+                continue
+            print(f"[{label}]")
+            for spec in items:
+                print(f"  {spec.key} = {st.masked(conn, spec.key)}")
+        return 0
+    if args.action == "get":
+        if args.key not in st.BY_KEY:
+            print(f"неизвестная настройка: {args.key}", file=sys.stderr)
+            return 1
+        print(st.masked(conn, args.key))
+        return 0
+    if args.action == "set":
+        ok, err = st.save(conn, args.key, args.value)
+        if not ok:
+            print(f"не сохранено: {err}", file=sys.stderr)
+            return 1
+        print(f"{args.key} = {st.masked(conn, args.key)}")
+        return 0
+    return 2
+
+
+def cmd_init(args) -> int:
+    path = db_path(args.db)
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    schema = args.schema or os.environ.get("EQUIP_SCHEMA", os.path.join(ROOT, "schema.sql"))
+    os.environ["EQUIP_DB"] = path
+    os.environ["EQUIP_SCHEMA"] = schema
+    import equip_core as core  # noqa: PLC0415 — тяжёлый импорт только для init
+
+    core.init_db()
+    conn = connect(path)
+    try:
+        st.ensure_table(conn)
+        conn.execute("""CREATE TABLE IF NOT EXISTS users(
+                          username TEXT PRIMARY KEY, pw_hash TEXT NOT NULL,
+                          created_at TEXT NOT NULL)""")
+        has_user = conn.execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
+        if not args.no_admin and (not has_user or args.admin_password):
+            pw = args.admin_password or secrets.token_urlsafe(12)
+            conn.execute("""INSERT INTO users(username, pw_hash, created_at) VALUES(?,?,?)
+                            ON CONFLICT(username) DO UPDATE SET pw_hash=excluded.pw_hash""",
+                         (args.user, hash_pw(pw), time.strftime("%Y-%m-%d %H:%M:%S")))
+            conn.commit()
+            print(f"пользователь {args.user} готов")
+            if not args.admin_password:
+                print(f"пароль (показан один раз): {pw}")
+        else:
+            print("пользователи уже есть — пароль не менял")
+        conn.commit()
+    finally:
+        conn.close()
+    print(f"база: {path}")
+    print(f"схема: {schema}")
+    return 0
+
+
+def cmd_doctor(args) -> int:
+    path = db_path(args.db)
+    problems = 0
+    print(f"python: {sys.version.split()[0]}")
+    print(f"база:   {path}")
+    if not os.path.exists(path):
+        print("  нет файла базы — выполните equipctl init")
+        problems += 1
+    else:
+        try:
+            conn = connect(path)
+            integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+            tables = conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
+            users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            print(f"  integrity: {integrity}, таблиц: {tables}, пользователей: {users}")
+            if integrity != "ok":
+                problems += 1
+            conn.close()
+        except sqlite3.Error as exc:
+            print(f"  ошибка базы: {exc}")
+            problems += 1
+    env = config.env_path()
+    print(f".env:   {env} {'есть' if os.path.exists(env) else 'нет (bootstrap из окружения)'}")
+    for label, directory in (("данные", os.environ.get("EQUIP_DATA", "/var/lib/equip")),):
+        if os.path.isdir(directory):
+            print(f"{label}: {directory} доступен")
+        else:
+            print(f"{label}: {directory} отсутствует — создайте каталог")
+            problems += 1
+    host = os.environ.get("EQUIP_HOST", "127.0.0.1")
+    port = int(os.environ.get("EQUIP_PORT", "9200"))
+    try:
+        with socket.create_connection((host, port), timeout=1):
+            print(f"веб:    {host}:{port} отвечает")
+    except OSError:
+        print(f"веб:    {host}:{port} не отвечает (сервис не запущен или другой порт)")
+    return 1 if problems else 0
+
+
+def cmd_backup(args) -> int:
+    path = db_path(args.db)
+    if not os.path.exists(path):
+        print(f"нет базы: {path}", file=sys.stderr)
+        return 1
+    out = args.out or os.path.join(os.path.dirname(path), "backups")
+    os.makedirs(out, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    target = os.path.join(out, f"equip-{stamp}.sqlite3")
+    src = sqlite3.connect(path, timeout=30)
+    dst = sqlite3.connect(target)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    os.chmod(target, 0o600)
+    print(target)
+    env = config.env_path()
+    if os.path.exists(env):
+        env_target = os.path.join(out, f"env-{stamp}")
+        shutil.copy2(env, env_target)
+        os.chmod(env_target, 0o600)
+        print(env_target)
+    return 0
+
+
+def cmd_schedule(args) -> int:
+    import scheduler  # noqa: PLC0415
+    root = os.path.abspath(args.root or ROOT)
+    python = args.python or os.path.join(root, ".venv/bin/python")
+    if not os.path.exists(python):
+        python = sys.executable
+    data = args.data or os.environ.get("EQUIP_DATA", "/var/lib/equip")
+    prefix = args.prefix if args.prefix is not None else os.environ.get("EQUIP_PREFIX", "")
+    if args.format == "cron":
+        print(scheduler.render_cron(root, python, data, prefix), end="")
+        return 0
+    if not args.out:
+        print("для systemd нужен --out", file=sys.stderr)
+        return 2
+    made = scheduler.render_systemd(root, python, data, args.out, prefix)
+    for path in made:
+        print(path)
     return 0
 
 
@@ -44,6 +196,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(prog="equipctl")
     ap.add_argument("--db", help="путь к базе (по умолчанию EQUIP_DB)")
     sub = ap.add_subparsers(dest="cmd", required=True)
+
     s = sub.add_parser("settings", help="настройки сервиса")
     ss = s.add_subparsers(dest="action", required=True)
     p_list = ss.add_parser("list", help="показать настройки")
@@ -54,12 +207,42 @@ def main() -> int:
     p_set.add_argument("key")
     p_set.add_argument("value")
     ss.add_parser("env", help="показать путь к .env")
+
+    p_init = sub.add_parser("init", help="создать базу и первого пользователя")
+    p_init.add_argument("--schema", help="путь к schema.sql")
+    p_init.add_argument("--user", default="admin")
+    p_init.add_argument("--admin-password", default="")
+    p_init.add_argument("--no-admin", action="store_true", help="не создавать пользователя")
+
+    sub.add_parser("doctor", help="проверить установку")
+    p_backup = sub.add_parser("backup", help="копия базы и .env")
+    p_backup.add_argument("--out", help="каталог для копий")
+
+    p_sched = sub.add_parser("schedule", help="расписание задач")
+    p_sched_sub = p_sched.add_subparsers(dest="schedule_action", required=True)
+    p_render = p_sched_sub.add_parser("render", help="напечатать cron или разложить systemd")
+    p_render.add_argument("--format", choices=("cron", "systemd"), default="cron")
+    p_render.add_argument("--root", help="каталог проекта")
+    p_render.add_argument("--python", help="путь к python из venv")
+    p_render.add_argument("--data", help="каталог данных")
+    p_render.add_argument("--prefix", help="URL-префикс")
+    p_render.add_argument("--out", help="каталог для systemd-файлов")
+
     args = ap.parse_args()
 
-    path = db_path(args.db)
     if args.cmd == "settings" and args.action == "env":
         print(config.env_path())
         return 0
+    if args.cmd == "init":
+        return cmd_init(args)
+    if args.cmd == "doctor":
+        return cmd_doctor(args)
+    if args.cmd == "backup":
+        return cmd_backup(args)
+    if args.cmd == "schedule":
+        return cmd_schedule(args)
+
+    path = db_path(args.db)
     try:
         conn = connect(path)
         st.ensure_table(conn)
@@ -67,21 +250,8 @@ def main() -> int:
         print(f"база недоступна: {path}: {exc}", file=sys.stderr)
         return 1
     try:
-        if args.action == "list":
-            return cmd_list(conn, args.group)
-        if args.action == "get":
-            if args.key not in st.BY_KEY:
-                print(f"неизвестная настройка: {args.key}", file=sys.stderr)
-                return 1
-            print(st.masked(conn, args.key))
-            return 0
-        if args.action == "set":
-            ok, err = st.save(conn, args.key, args.value)
-            if not ok:
-                print(f"не сохранено: {err}", file=sys.stderr)
-                return 1
-            print(f"{args.key} = {st.masked(conn, args.key)}")
-            return 0
+        if args.cmd == "settings":
+            return cmd_settings(conn, args)
     finally:
         conn.close()
     return 2
