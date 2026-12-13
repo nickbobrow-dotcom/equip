@@ -33,7 +33,7 @@ sys.path.insert(0, ROOT)
 
 import config  # noqa: E402
 config.load_env()
-sys.path.insert(0, config.data_dir("scripts"))
+sys.path.insert(0, os.path.join(config.data_dir(), "scripts"))
 import olt_shaper as S  # noqa: E402
 import cdata_epon11 as C  # noqa: E402  (kbps_of / pid_of — общий перевод класс↔кбит/с)
 

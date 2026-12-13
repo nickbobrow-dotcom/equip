@@ -28,7 +28,7 @@ sys.path.insert(0, ROOT)
 
 import config  # noqa: E402
 config.load_env()
-sys.path.insert(0, config.data_dir("scripts"))
+sys.path.insert(0, os.path.join(config.data_dir(), "scripts"))
 import olt_shaper as S  # noqa: E402
 
 PROFILE = "cdata_fd1108s"
