@@ -21,22 +21,26 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import socket
 import sqlite3
 import sys
 import time
 
-sys.path.insert(0, "/var/lib/equip/scripts")
-sys.path.insert(0, "/var/www/equip")
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
 
+import config  # noqa: E402
+config.load_env()
+sys.path.insert(0, config.data_dir("scripts"))
 import olt_shaper as S  # noqa: E402
 import cdata_epon11 as C  # noqa: E402  (kbps_of / pid_of — общий перевод класс↔кбит/с)
 
 PROFILE = "bdcom_epon"
 MIN_KBPS = 30760          # нижняя граница pir на P3310: ниже железо не принимает
 CIR = 1000                # как в заводском шаблоне T1
-FAILS = "/var/lib/equip/bdcom_fails.json"   # отсечка: ONU, которым лимит не встал
+FAILS = config.data_file("bdcom_fails.json")   # отсечка: ONU, которым лимит не встал
 BACKOFF = 1800
 
 TODO: dict[int, dict[int, int]] = {}

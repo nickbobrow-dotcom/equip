@@ -15,8 +15,9 @@ sudo ./deploy/update.sh v0.2.0
 3. `git fetch --tags` и `git checkout <тег>`;
 4. ставит `requirements.txt`;
 5. идемпотентно применяет `schema.sql` (`equipctl init --no-admin`);
-6. перезапускает `equip-web` (или оставляет перезапуск cron-сторожу);
-7. ждёт `/healthz`.
+6. прогоняет `migrate_*.py` через `equipctl migrate`;
+7. перерендеривает cron/systemd из `scheduler.py`;
+8. перезапускает `equip-web` и ждёт `/healthz` до 120 с.
 
 Если healthz не поднялся, скрипт печатает путь к копиям. Откат:
 

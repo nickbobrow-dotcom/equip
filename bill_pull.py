@@ -31,15 +31,16 @@ import sys
 import time
 import urllib.request
 
-sys.path.insert(0, "/var/www/equip")
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
 import config  # noqa: E402
 config.load_env()
 import equip_core as core  # noqa: E402
 import settings_schema as st  # noqa: E402  (глобальные настройки установки)
 
 BRIDGE = "http://bill.vn-tel.ru:81/felix.php?funct="
-SNAPSHOT = "/var/lib/equip/bill/accounts.json"
-WEB_ROOT = "/var/www/equip"
+SNAPSHOT = config.data_file("bill/accounts.json")
+WEB_ROOT = ROOT
 PAIR_RE = re.compile(r"IP:\s*(\d+\.\d+\.\d+\.\d+)\s*,\s*MAC:\s*([0-9A-Fa-f:]{17}|[0-9A-Fa-f]{12})")
 BLOCK_WORDS = {1: "Финансовая блокировка", 2: "Добровольная блокировка",
                3: "Административная блокировка", 9: "Отключена"}
@@ -203,8 +204,9 @@ def link_clients(conn, by_mac: dict, by_ip: dict, ts: str) -> dict:
         if (r["ls"] or None) != info["ls"]:
             st["mislabeled_fixed"] += 1
         planned.append((r["id"], info))
-    conn.executemany("UPDATE clients SET customer_id=NULL WHERE customer_id=?",
-                     [(c,) for c in sorted({p[1]["customer_id"] for p in planned})])
+    # Связка пересчитывается каждый проход: старые указатели и ФИО снимаем целиком,
+    # иначе у несопоставленной услуги остаётся чужой абонент с прошлого раза.
+    conn.execute("UPDATE clients SET customer_id=NULL, ls=NULL, name=NULL")
     used: set[int] = set()
     for rid, info in planned:
         cid = info["customer_id"]
@@ -219,12 +221,14 @@ def link_clients(conn, by_mac: dict, by_ip: dict, ts: str) -> dict:
 
 def write_snapshot(accounts: list) -> str:
     """Снимок выгрузки для поддержки. Пишется целиком и только если изменился."""
+    # built_at меняется каждый проход; в хеш входят только данные, иначе файл переписывался бы зря.
+    digest = hashlib.sha1(json.dumps(accounts, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+    if os.path.exists(SNAPSHOT) and os.path.exists(SNAPSHOT + ".sha1"):
+        with open(SNAPSHOT + ".sha1", encoding="utf-8") as fh:
+            if fh.read().strip() == digest:
+                return "без изменений"
     payload = json.dumps({"built_at": core.now(), "accounts": accounts},
                          ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    digest = hashlib.sha1(payload).hexdigest()
-    if os.path.exists(SNAPSHOT) and os.path.exists(SNAPSHOT + ".sha1"):
-        if open(SNAPSHOT + ".sha1").read().strip() == digest:
-            return "без изменений"
     os.makedirs(os.path.dirname(SNAPSHOT), exist_ok=True)
     tmp = SNAPSHOT + ".tmp"
     with open(tmp, "wb") as fh:

@@ -15,10 +15,11 @@ from __future__ import annotations
 import re
 import argparse
 import asyncio
+import os
 import sys
 import time
 
-sys.path.insert(0, "/var/www/equip")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config  # noqa: E402
 config.load_env()
 import equip_core as core  # noqa: E402
@@ -43,7 +44,7 @@ FAMILY = {
 }
 
 
-async def poll_device(dev, sem, conn_lock, stats, skip_fdb: bool = False, client_macs: set = frozenset()):
+async def poll_device(dev, sem, conn_lock, stats, skip_fdb: bool = False):
     async with sem:
         ip, community = dev["ip"], dev["community"]
         version = dev["snmp_version"] or 2
@@ -478,7 +479,7 @@ async def poll_device(dev, sem, conn_lock, stats, skip_fdb: bool = False, client
               f"{time.time()-started:.1f}s")
 
 
-async def safe_poll(dev, sem, conn_lock, stats, skip_fdb: bool = False, client_macs: set = frozenset()):
+async def safe_poll(dev, sem, conn_lock, stats, skip_fdb: bool = False):
     """Опрос устройства, который не может уронить весь проход.
 
     Любое неожиданное исключение внутри опроса (разбор ответа, запись в базу, редкий сбой
@@ -489,7 +490,7 @@ async def safe_poll(dev, sem, conn_lock, stats, skip_fdb: bool = False, client_m
     превращать сбой одного устройства в сбой прохода.
     """
     try:
-        await poll_device(dev, sem, conn_lock, stats, skip_fdb, client_macs)
+        await poll_device(dev, sem, conn_lock, stats, skip_fdb)
     except Exception as exc:                     # noqa: BLE001 — сбор не имеет права падать целиком
         stats["failed"] = stats.get("failed", 0) + 1
         print(f"  {dev['ip']:16s} СБОЙ ОПРОСА: {type(exc).__name__}: {exc}"[:160])
@@ -522,9 +523,6 @@ async def main_async(args) -> int:
         sql += (" WHERE collect_mac=1"
                 " OR profile_id IN (SELECT id FROM profiles WHERE kind='pon')")
     devices = conn.execute(sql, params).fetchall()
-    # MAC-адреса абонентов из биллинга: только они сохраняются с магистралей («за магистралью»).
-    client_macs = {r[0].upper() for r in conn.execute(
-        "SELECT DISTINCT mac FROM clients WHERE mac IS NOT NULL AND mac <> ''")}
     conn.commit()
     conn.close()
     # Сбор можно вести двумя процессами: каждый берёт свою часть списка. Делим по чётности id,
@@ -544,7 +542,7 @@ async def main_async(args) -> int:
     # safe_poll, а не poll_device: исключение на одном устройстве не должно обрывать половину
     # (см. его описание). return_exceptions — вторая страховка на случай, если что-то вылетит
     # уже из самой обёртки.
-    await asyncio.gather(*[safe_poll(d, sem, lock, stats, args.skip_fdb, client_macs)
+    await asyncio.gather(*[safe_poll(d, sem, lock, stats, args.skip_fdb)
                            for d in devices], return_exceptions=True)
 
     conn = core.connect()
@@ -555,7 +553,6 @@ async def main_async(args) -> int:
          stats["moved"] + stats["new"], round(time.time() - started, 1), args.note or ""),
     )
     conn.commit()
-    conn.close()
     conn.close()
 
     print(f"\nИтог: ответили {stats['ok']} из {len(devices)}, MAC-записей {stats['macs']}, "

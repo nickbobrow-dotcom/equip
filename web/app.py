@@ -46,15 +46,15 @@ import modules.registry as modreg  # noqa: E402  (реестр дополнит�
 
 # Сборщики, которые запускает кнопка «опросить сейчас». Опрос идёт прямо в запросе кнопки —
 # очередь задач и отдельный воркер больше не нужны (решение владельца: «ничего, что с ожиданием»).
-COLLECT = "/var/www/equip/collect.py"
-OLT = "/var/www/equip/olt.py"
+COLLECT = config.project_file("collect.py")
+OLT = config.project_file("olt.py")
 POLL_TIMEOUT = 300                 # потолок на один сборщик, секунды
 import access  # noqa: E402  (доступ к устройству: логин/пароль/протокол и проверка входа)
 import assets as reg  # noqa: E402  (справочник наших устройств: камеры, регистраторы)
 import searchq  # noqa: E402  (разбор поискового запроса: телефон, MAC, адрес словами)
 import client_card  # noqa: E402  (кого открывает карточка абонента: услуга, справочник, MAC)
 
-DB_PATH = os.environ.get("EQUIP_DB", "/var/lib/equip/equip.sqlite3")
+DB_PATH = config.db_path()
 HOST = os.environ.get("EQUIP_HOST", "127.0.0.1")
 PORT = int(os.environ.get("EQUIP_PORT", "9200"))
 PREFIX = os.environ.get("EQUIP_PREFIX", "").rstrip("/")  # когда отдаём под /equip/
@@ -547,13 +547,11 @@ def set_user_password(conn, username: str, pw: str) -> None:
 def ensure_users(conn) -> None:
     conn.execute("""CREATE TABLE IF NOT EXISTS users(
                       username TEXT PRIMARY KEY, pw_hash TEXT NOT NULL, created_at TEXT NOT NULL)""")
-    if not conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():
-        set_user_password(conn, "admin", "admin")  # стартовый вход, меняется скриптом set_password.py
     conn.commit()
 
 
 def session_secret() -> bytes:
-    path = "/etc/equip/session.key"
+    path = config.session_key()
     try:
         with open(path, "rb") as fh:
             data = fh.read().strip()
@@ -620,10 +618,14 @@ def _nav_of(path: str) -> tuple[str, list[tuple[str, str]]]:
         return "bras", []
     if path == "/service":
         return "service", []
-    if path in ("/settings", "/modules") or path.startswith("/module/"):
-        return "service", [("Обслуживание", "service"), ("Настройки", "settings")]
+    if path == "/settings":
+        return "service", [("Обслуживание", "service")]
+    if path == "/modules":
+        return "service", [("Обслуживание", "service")]
+    if path.startswith("/module/"):
+        return "service", [("Обслуживание", "service"), ("Модули", "modules")]
     if path == "/help":
-        return "", []
+        return "help", []
     return "", []
 
 
@@ -682,6 +684,9 @@ def page(title: str, body: str, refresh: int = 0, user: str | None = None) -> by
             active = "bras"
         else:
             active = ""
+    module_nav = "".join(
+        f'<a href="module/{esc(m.code)}" title="{esc(m.description)}">{esc(m.nav_label)}</a>'
+        for m in modreg.all_modules() if m.nav_label)
     # Хлебные крошки: do_GET кладёт в _tls.crumbs путь предков [(подпись, ссылка), …],
     # последним звеном всегда идёт заголовок самой страницы. На корневых страницах путь пуст
     # и крошки не рисуются.
@@ -710,7 +715,8 @@ def page(title: str, body: str, refresh: int = 0, user: str | None = None) -> by
     <a href="profiles" class="{'on' if active == 'profiles' else ''}" title="Профили SNMP">Профили</a>
     <a href="bras" class="{'on' if active == 'bras' else ''}">BRAS</a>
     <a href="service" class="{'on' if active == 'service' else ''}" title="Обслуживание: срок хранения MAC, размер базы">Обслуживание</a>
-    <a href="help">Справка</a>
+    {module_nav}
+    <a href="help" class="{'on' if active == 'help' else ''}">Справка</a>
   </nav>
   {who}
   <span class="small" id="clk">{time.strftime('%d.%m %H:%M:%S')}</span>'''}
@@ -2805,56 +2811,6 @@ def onu_macs_html(conn, device_id: int, onu_index: int, compact: bool = False) -
     return "\n".join(out)
 
 
-DLINK_LOG = "/var/lib/equip/dlink_monitor.log"
-
-
-def telnet_reason(why: str) -> str:
-    """Машинную причину из лога — человеческими словами (исходную оставляем в подсказке)."""
-    if "нет пароля" in why:
-        return "в справочнике не заполнен пароль для входа"
-    if "нет связи" in why:
-        return "не отвечает порт входа (telnet)"
-    return why
-
-
-def telnet_log_block(conn) -> str:
-    """Последний отчёт проверки входов по telnet — из журнала самой проверки.
-
-    По этим устройствам идёт сбор портов и MAC, поэтому «нет входа» — не мелочь: по ним видно
-    только то, что отдаёт SNMP. Отчёт берём из журнала проверки, а не считаем заново: причина
-    («нет пароля» / «нет связи») и есть ответ на вопрос, почему устройство не под контролем.
-    """
-    try:
-        with open(DLINK_LOG, encoding="utf-8", errors="replace") as fh:
-            tail = fh.read()[-8000:]
-    except OSError:
-        return ""
-    parts = re.split(r"^\[(\d{2}\.\d{2} \d{2}:\d{2})\]\s*$", tail, flags=re.M)
-    if len(parts) < 3:
-        return ""
-    when, body = parts[-2], parts[-1]
-    items = [(m.group(1), m.group(2).strip()) for m in
-             re.finditer(r"^(\d+\.\d+\.\d+\.\d+):\s*(.+)$", body, re.M)]
-    if not items:
-        return ""
-    rows = []
-    for ip, why in items:
-        d = conn.execute("SELECT id, model, name, sysname FROM devices WHERE ip=?",
-                         (ip,)).fetchone()
-        who = esc(dlabel(d, ip=False)) if d else ip
-        link = f'<a href="device?id={d["id"]}">{who}</a>' if d else esc(ip)
-        rows.append(f'<tr><td class="mono">{esc(ip)}</td><td>{link}</td>'
-                    f'<td class="small" title="{esc(why)}">{esc(telnet_reason(why))}</td></tr>')
-    return ('<h2>Не под контролем по telnet — %d</h2>'
-            '<div class="small">Проверка входов от %s. Устройства работают и видны по SNMP, '
-            'недоступен только вход, поэтому их порты и MAC собираются хуже '
-            '<span class="info" title="Порты и таблица MAC собираются по telnet: пока вход не '
-            'работает, по устройству видно только то, что отдаёт SNMP. Список — из журнала той же '
-            'проверки, что пишет сторож, обновляется после каждого прохода.">i</span></div>'
-            '<table><tr><th>IP</th><th>Устройство</th><th>Почему</th></tr>'
-            + "".join(rows) + '</table>') % (len(items), esc(when))
-
-
 def data_fresh_html(conn, *, extra_counts: str = "") -> str:
     """Когда последний раз собирались данные — одна формулировка на мониторинге и в журнале."""
     _fresh = {}
@@ -2921,8 +2877,9 @@ def service_html(conn, note: str = "") -> str:
     out = []
     if note:
         out.append(f'<div class="card ok">{esc(note)}</div>')
-    out.append('<div class="row" style="margin:0 0 10px">'
-               '<a class="btn2" href="settings">Настройки</a></div>')
+    out.append('<div class="phead"><div><div class="big">Обслуживание</div>'
+               '<div class="small">История MAC и размер базы</div></div>'
+               '<div class="row"><a class="btn2" href="settings">Настройки</a></div></div>')
     out.append('<div class="infostrip">'
                f'<a class="item" href="monitor?unk=1"><span class="lab">Видно сейчас</span>'
                f'<span class="val">{seen_rows}</span></a>'
@@ -2942,11 +2899,9 @@ def service_html(conn, note: str = "") -> str:
                f'{" Видно сейчас на " + esc(seen_at) + "." if seen_at else ""}'
                f'{" Последняя уборка: " + esc(fmt_dt(pruned_at)) + ", убрано " + esc(pruned_rows) + "." if pruned_at else ""}'
                '</div>'
+               f'<div class="small" style="margin-top:8px">Хранить: <b>{days}</b> дней — '
+               'меняется в настройках.</div>'
                '<form method="post" action="service/save" class="row" style="margin-top:8px">'
-               '<label>Хранить, дней '
-               f'<input name="days" type="number" min="1" max="3650" value="{days}" '
-               'style="width:90px"></label>'
-               '<button class="btn" name="action" value="save">Сохранить</button>'
                '<button class="btn2" name="action" value="prune" '
                'onclick="return confirm(\'Удалить записи истории старше срока?\')" '
                'title="удалить записи истории старше указанного срока">Убрать старше срока</button>'
@@ -2961,8 +2916,7 @@ def modules_html(conn) -> str:
     """Список зарегистрированных дополнительных модулей."""
     items = modreg.all_modules()
     out = ['<div class="phead"><div><div class="big">Модули</div>'
-           '<div class="small">Дополнительные функции сервиса</div></div>'
-           '<div class="row"><a class="btn2" href="settings">Настройки</a></div></div>']
+           '<div class="small">Дополнительные функции сервиса</div></div></div>']
     if not items:
         out.append('<div class="card small">Дополнительных модулей нет. '
                    'Телефония и другие функции подключаются отдельными модулями.</div>')
@@ -2985,10 +2939,11 @@ def settings_html(conn, note: str = "") -> str:
     st.ensure_table(conn)
     src_label = {"db": "задано", "default": "по умолчанию", "env": "из окружения",
                  ".env": "из .env"}
+    has_modules = bool(modreg.all_modules())
     out = ['<div class="phead"><div><div class="big">Настройки</div>'
            '<div class="small">Интеграции и сбор</div></div>'
-           '<div class="row"><a class="btn2" href="modules">Модули</a> '
-           '<a class="btn2" href="service">Обслуживание</a></div></div>']
+           + ('<div class="row"><a class="btn2" href="modules">Модули</a></div>'
+              if has_modules else '') + '</div>']
     if note:
         out.append(f'<div class="card ok">{esc(note)}</div>')
     out.append('<form method="post" action="settings/save" class="frm">')
@@ -3011,7 +2966,7 @@ def settings_html(conn, note: str = "") -> str:
             elif spec.kind == "bool":
                 checked = " checked" if val == "1" else ""
                 out.append(f'<label><input type="checkbox" name="s:{esc(spec.key)}" '
-                           f'value="1"{checked}> включено</label>')
+                           f'value="1"{checked}> включить</label>')
             elif spec.kind == "choice":
                 opts = "".join(f'<option value="{esc(x)}"'
                                f'{" selected" if x == val else ""}>{esc(x)}</option>'
@@ -3194,9 +3149,7 @@ def monitor_html(conn, unk_days: int = 1, unk_random: bool = False) -> str:
                    'терминале — это нормально (за терминалом стоит коммутатор дома).">i</span></div>')
 
 
-    out.append(telnet_log_block(conn))
-
-    # --- Неизвестные устройства за терминалами.
+    # Неизвестные устройства за терминалами.
     # Адрес, который OLT видит за терминалом, но которого нет ни среди абонентов, ни среди наших
     # устройств. Так видно новое оборудование клиента: за каким терминалом он появился (серийник,
     # порт:ONU) и когда его увидели впервые. Случайные адреса телефонов (локально назначенные)
@@ -4260,8 +4213,8 @@ def bras_check(conn, bid: int) -> tuple[bool, str]:
     if (row["transport"] or "") == "api" and row["login"] and row["secret_file"]:
         try:
             import sys as _sys
-            if "/var/www/equip" not in _sys.path:
-                _sys.path.insert(0, "/var/www/equip")
+            if ROOT not in _sys.path:
+                _sys.path.insert(0, ROOT)
             import bras as bras_api
             with bras_api.open_bras(conn) as api:
                 info = api.identity()
@@ -4441,8 +4394,8 @@ def bras_api(conn, action: str, mac: str = "", ip: str = "", count: int = 4,
     action: dhcp | arp | ping | speed_port | speed_bras | resolve
     """
     import sys as _sys
-    if "/var/www/equip" not in _sys.path:
-        _sys.path.insert(0, "/var/www/equip")
+    if ROOT not in _sys.path:
+        _sys.path.insert(0, ROOT)
 
     mac = (mac or "").strip().upper()
     ip = (ip or "").strip()
@@ -6065,8 +6018,7 @@ def device_html(conn, device_id: int, show_transit: bool = False, flt: str = "")
            f' <span class="sub mono">{esc(d["ip"])}</span></h2>'
            f'<div class="row"><a class="btn2 editdevice" href="device/edit?id={device_id}">Редактировать</a>'
            f'<form method="post" action="device/poll"><input type="hidden" name="id" value="{device_id}">'
-           f'<button>Опросить сейчас</button></form>'
-           f'<a class="btn2" href="devices">Все устройства</a></div></div>',
+           f'<button>Опросить сейчас</button></form></div></div>',
            f'<div class="card"><div class="chips pri">{"".join(chips)}</div>',
            extra_html, poll_line,
            '</div>']
@@ -7161,8 +7113,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
             if path == "/settings/save":
-                _errors = []
-                for _spec in st.SETTINGS:
+                _values = {}
+                for _spec in st.all_settings():
                     if _spec.readonly:
                         continue
                     if _spec.secret:
@@ -7175,27 +7127,17 @@ class Handler(BaseHTTPRequestHandler):
                         if ("s:" + _spec.key) not in data:
                             continue          # поле не пришло — не затираем значение
                         _raw = field("s:" + _spec.key)
-                    _ok, _err = st.save(conn, _spec.key, _raw)
-                    if not _ok:
-                        _errors.append(f"{_spec.label}: {_err}")
-                if _errors:
+                    _values[_spec.key] = _raw
+                _ok, _errors, _saved = st.save_many(conn, _values)
+                if not _ok:
                     self._redirect("settings?err=" + urllib.parse.quote("; ".join(_errors)))
                 else:
                     self._redirect("settings?ok=" + urllib.parse.quote("Настройки сохранены"))
                 return
 
             if path == "/service/save":
-                # Срок хранения изученных MAC — одна настройка на всю сеть (settings.mac_keep_days).
-                # Кнопка «убрать старше срока» удаляет записи истории сразу, не дожидаясь опроса.
-                try:
-                    _days = int(field("days", "0") or 0)
-                except ValueError:
-                    _days = 0
-                if 1 <= _days <= 3650:
-                    core.set_setting(conn, "mac_keep_days", _days)
-                    conn.commit()
-                else:
-                    _days = core.mac_keep_days(conn)
+                # Срок хранения задаётся только на /settings; здесь — уборка по этому сроку.
+                _days = core.mac_keep_days(conn)
                 if field("action", "") == "prune":
                     _n = core.prune_mac_history(conn)
                     core.set_setting(conn, "mac_pruned_at", now())

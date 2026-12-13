@@ -11,8 +11,14 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
 import time
 
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
+import config
+config.load_env()
 import equip_core as core
 
 # 64-битные счётчики байт с порта (ifHCInOctets / ifHCOutOctets)
@@ -164,8 +170,7 @@ if __name__ == "__main__":
     ap.add_argument("--seconds", type=float, default=3.0)
     args = ap.parse_args()
 
-    sys.path.insert(0, "/var/lib/equip")
-    conn = sqlite3.connect("/var/lib/equip/equip.sqlite3")
+    conn = sqlite3.connect(config.db_path())
     conn.row_factory = sqlite3.Row
     dev = conn.execute("SELECT * FROM devices WHERE ip=?", (args.ip,)).fetchone()
     if not dev:

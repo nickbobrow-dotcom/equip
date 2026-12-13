@@ -21,9 +21,11 @@ import sqlite3
 import sys
 from datetime import datetime
 
+import config
+config.load_env()
 import bras
 
-DB = "/var/lib/equip/equip.sqlite3"
+DB = config.db_path()
 CID = re.compile(r"^([0-9A-Fa-f]{4})/(\d+)/(\d+)/([A-Za-z0-9]+)$")
 LEASE_SQL = ("=.proplist=address,mac-address,agent-circuit-id,agent-remote-id,"
              "host-name,server,status")

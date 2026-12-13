@@ -8,10 +8,15 @@
 Сразу включается у 132 — там, где лимиты уже стоят; остальные головы включаются осознанно
 из панели (галочка в карточке оборудования).
 """
+import os
 import sqlite3
 import sys
 
-DB = "/var/lib/equip/equip.sqlite3"
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
+import config  # noqa: E402
+config.load_env()
+DB = config.db_path()
 COL = "shaper"
 ENABLE_NOW = ("132",)          # устройства, где шейпер уже работает
 

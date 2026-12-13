@@ -40,9 +40,12 @@ import sqlite3
 import sys
 import time
 
-sys.path.insert(0, "/var/lib/equip/scripts")
-sys.path.insert(0, "/var/www/equip")
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
 
+import config  # noqa: E402
+config.load_env()
+sys.path.insert(0, config.data_dir("scripts"))
 import olt_shaper as S  # noqa: E402
 import equip_core as C  # noqa: E402
 
@@ -53,9 +56,9 @@ TCONT = "UP-200mb"        # существующий upstream-профиль, о
 
 # Куда голова выгружает конфиг по FTP. Приёмник — /var/lib/equip/scripts/ftp_drop.py на 133,
 # открыт только для подсети оборудования (192.168.80.0/20), файлы по папкам <ip головы>.
-FTP_HOST = "91.233.47.133"
-FTP_CREDS = "/etc/equip/ftp-drop.creds"
-FTP_DROP = "/var/lib/equip/ftpdrop"
+FTP_HOST = config.env_value("EQUIP_FTP_HOST", "91.233.47.133")[0]
+FTP_CREDS = config.env_value("EQUIP_FTP_CREDS", "/etc/equip/ftp-drop.creds")[0]
+FTP_DROP = config.data_file("ftpdrop")
 DEFAULT_LINE = "200mb"    # профиль, на котором сейчас сидят все ONU
 
 
@@ -416,7 +419,7 @@ def _ensure_profiles(s: Session, classes: set[int]) -> None:
         S.log(f"  ZTE: профиль класса {cls} Мбит готов ({traf} → L{cls})")
 
 
-ZTE_FAILS = "/var/lib/equip/zte_fails.json"
+ZTE_FAILS = config.data_file("zte_fails.json")
 BACKOFF = 1800
 
 

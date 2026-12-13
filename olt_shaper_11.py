@@ -11,10 +11,12 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 
-PY = "/var/www/equip/.venv/bin/python"
+ROOT = os.path.dirname(os.path.abspath(__file__))
+PY = os.path.join(ROOT, ".venv/bin/python")
 
 
 def main() -> int:
@@ -24,11 +26,11 @@ def main() -> int:
         return 2
     head = args[args.index("--olt") + 1]
     if "--check" in args:
-        cmd = [PY, "/var/www/equip/olt_shaper_check.py", "--olt", head]
+        cmd = [PY, os.path.join(ROOT, "olt_shaper_check.py"), "--olt", head]
     elif "--dry-run" in args:
-        cmd = [PY, "/var/www/equip/olt_shaper.py", "--olt", head, "--dry-run"]
+        cmd = [PY, os.path.join(ROOT, "olt_shaper.py"), "--olt", head, "--dry-run"]
     else:
-        cmd = [PY, "/var/www/equip/olt_shaper.py", "--olt", head]
+        cmd = [PY, os.path.join(ROOT, "olt_shaper.py"), "--olt", head]
     return subprocess.call(cmd)
 
 

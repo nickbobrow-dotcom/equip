@@ -19,7 +19,6 @@ while [ $# -gt 0 ]; do
     --systemd) SCHEDULER=systemd ;;
     --prefix) PREFIX="${2:-}"; shift ;;
     --no-service) NO_SERVICE=1 ;;
-    --admin-password) ADMIN_PASSWORD="${2:-}"; shift ;;
     *) echo "неизвестный аргумент: $1" >&2; exit 2 ;;
   esac
   shift
@@ -39,8 +38,8 @@ if sys.version_info < (3, 10):
     raise SystemExit("нужен Python 3.10+, найден %s" % sys.version.split()[0])
 PY
 
-install -d -m 0755 "$DATA" "$DATA/bill" "$DATA/configs_backup" "$DATA/reports" "$CONF"
-install -d -m 0755 "$DATA/backups"
+install -d -m 0750 "$DATA" "$DATA/bill" "$DATA/configs_backup" "$DATA/reports" "$DATA/backups"
+install -d -m 0755 "$CONF"
 if [ ! -d "$ROOT/.venv" ]; then
   "$PYTHON" -m venv "$ROOT/.venv"
 fi
@@ -58,16 +57,30 @@ EQUIP_SCHEMA=$ROOT/schema.sql
 EOF
   chmod 600 "$ROOT/.env"
 fi
-# shellcheck disable=SC1091
-set -a
-. "$ROOT/.env"
-set +a
+# --prefix должен сохраниться в .env, иначе после перезагрузки cron поднимет старый путь.
+if [ -n "$PREFIX" ]; then
+  "$ROOT/.venv/bin/python" - "$ROOT/.env" "$PREFIX" <<'PY'
+import sys
+import config
+config.update_env({"EQUIP_PREFIX": sys.argv[2]}, sys.argv[1])
+PY
+fi
+# .env читает только Python (equipctl/config): source исполнял бы $(...) из значений.
+DB="$("$ROOT/equipctl" env EQUIP_DB --default "$DATA/equip.sqlite3")"
+SCHEMA="$("$ROOT/equipctl" env EQUIP_SCHEMA --default "$ROOT/schema.sql")"
+HOST="$("$ROOT/equipctl" env EQUIP_HOST --default 127.0.0.1)"
+PORT="$("$ROOT/equipctl" env EQUIP_PORT --default 9200)"
+if [ -z "$PREFIX" ]; then
+  PREFIX="$("$ROOT/equipctl" env EQUIP_PREFIX --default "")"
+fi
+DATA="$(dirname "$DB")"
 
 if [ -n "$ADMIN_PASSWORD" ]; then
-  "$ROOT/equipctl" --db "$EQUIP_DB" init --schema "$EQUIP_SCHEMA" --admin-password "$ADMIN_PASSWORD"
+  EQUIP_ADMIN_PASSWORD="$ADMIN_PASSWORD" "$ROOT/equipctl" --db "$DB" init --schema "$SCHEMA"
 else
-  "$ROOT/equipctl" --db "$EQUIP_DB" init --schema "$EQUIP_SCHEMA"
+  "$ROOT/equipctl" --db "$DB" init --schema "$SCHEMA"
 fi
+"$ROOT/equipctl" --db "$DB" migrate --root "$ROOT"
 
 if [ "$NO_SERVICE" = 1 ]; then
   echo "сервис не устанавливался (--no-service)"
@@ -77,7 +90,7 @@ fi
 if [ "$SCHEDULER" = systemd ] && command -v systemctl >/dev/null 2>&1; then
   "$ROOT/equipctl" schedule render --format systemd --root "$ROOT" \
     --python "$ROOT/.venv/bin/python" --data "$DATA" --prefix "$PREFIX" \
-    --out /etc/systemd/system >/dev/null
+    --host "$HOST" --port "$PORT" --out /etc/systemd/system >/dev/null
   systemctl daemon-reload
   systemctl enable --now equip-web.service
   for timer in /etc/systemd/system/equip-*.timer; do
@@ -86,20 +99,27 @@ if [ "$SCHEDULER" = systemd ] && command -v systemctl >/dev/null 2>&1; then
 else
   tmp="$(mktemp)"
   "$ROOT/equipctl" schedule render --format cron --root "$ROOT" \
-    --python "$ROOT/.venv/bin/python" --data "$DATA" --prefix "$PREFIX" > "$tmp"
+    --python "$ROOT/.venv/bin/python" --data "$DATA" --prefix "$PREFIX" \
+    --host "$HOST" --port "$PORT" > "$tmp"
   install -m 0644 "$tmp" /etc/cron.d/equip
   rm -f "$tmp"
   (cd "$ROOT" && setsid env EQUIP_PREFIX="$PREFIX" "$ROOT/.venv/bin/python" web/app.py \
      >> "$DATA/web.log" 2>&1 &)
 fi
 
-for _ in $(seq 1 30); do
-  if curl -fsS -m 3 "http://127.0.0.1:${EQUIP_PORT:-9200}/healthz" >/dev/null 2>&1; then
-    echo "веб отвечает: http://127.0.0.1:${EQUIP_PORT:-9200}/healthz"
+ok=0
+for _ in $(seq 1 60); do
+  if curl -fsS -m 3 "http://$HOST:$PORT/healthz" >/dev/null 2>&1; then
+    ok=1
+    echo "веб отвечает: http://$HOST:$PORT/healthz"
     break
   fi
   sleep 2
 done
+if [ "$ok" != 1 ]; then
+  echo "healthz не отвечает: http://$HOST:$PORT/healthz" >&2
+  exit 1
+fi
 
 cat <<EOF
 

@@ -42,7 +42,8 @@ import sys
 import time
 from datetime import datetime
 
-sys.path.insert(0, "/var/www/equip")
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
 import config  # noqa: E402
 config.load_env()
 import access  # noqa: E402
@@ -50,7 +51,7 @@ import bill_pull  # noqa: E402
 import equip_core as core  # noqa: E402
 import settings_schema as st  # noqa: E402
 
-DB = "/var/lib/equip/equip.sqlite3"
+DB = config.db_path()
 DEFAULT_OLT = 132            # голова Новосельцево (C-Data FD1608S); другая — через --olt
 OLT_ID = DEFAULT_OLT
 ETH = 1                      # порт ONU, на который вешаем лимит
@@ -69,7 +70,7 @@ def log(text: str) -> None:
     print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}", flush=True)
 
 
-THROTTLE_FILE = "/var/lib/equip/log_throttle.json"
+THROTTLE_FILE = config.data_file("log_throttle.json")
 _SETTING_CACHE: dict[str, str] = {}
 
 
@@ -295,7 +296,8 @@ def state_all(device_id: int | None = None) -> dict[int, int]:
     """{индекс ONU: профиль} — что, по нашей записи, уже стоит на голове."""
     conn = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     try:
-        rows = conn.execute("select onu_index, profile_id from shaper_state where device_id=?",
+        rows = conn.execute("select onu_index, profile_id from shaper_state "
+                            "where device_id=? and onu_index > 0",
                             (device_id or OLT_ID,)).fetchall()
     except sqlite3.OperationalError:
         return {}                        # таблицы нет — считаем, что ещё ничего не применяли
@@ -304,19 +306,30 @@ def state_all(device_id: int | None = None) -> dict[int, int]:
     return {int(r[0]): int(r[1]) for r in rows}
 
 
+def state_initialized(device_id: int) -> bool:
+    """Состояние уже читали: есть записи или маркер пустой головы onu_index=0."""
+    conn = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    try:
+        return conn.execute("select 1 from shaper_state where device_id=? limit 1",
+                            (device_id,)).fetchone() is not None
+    except sqlite3.OperationalError:
+        return False
+    finally:
+        conn.close()
+
+
 def state_save(device_id: int, mapping: dict[int, int]) -> None:
     """Запомнить, что применено (или снято с головы) — чтобы следующая проверка была дешёвой."""
-    if not mapping:
-        return
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    rows = [(device_id, 0, -1, now)]      # маркер «состояние прочитано»
+    rows += [(device_id, int(onu), int(pid), now) for onu, pid in mapping.items()]
     conn = sqlite3.connect(DB, timeout=60)
     try:
         conn.execute("PRAGMA busy_timeout=60000")
         conn.executemany(
             "insert into shaper_state (device_id, onu_index, profile_id, applied_at) values (?,?,?,?) "
             "on conflict(device_id, onu_index) do update set profile_id=excluded.profile_id, "
-            "applied_at=excluded.applied_at",
-            [(device_id, int(onu), int(pid), now) for onu, pid in mapping.items()])
+            "applied_at=excluded.applied_at", rows)
         conn.commit()
     finally:
         conn.close()
@@ -594,8 +607,11 @@ class Head:
             return False
         self.cmd("end")
         self.cmd("config")
-        self.cmd("save")
+        out = self.cmd("save")
         self.cmd("interface gpon 0/0")
+        if re.search(r"(?i)\b(error|invalid|failed|unable|denied)\b", out or ""):
+            log("  ВНИМАНИЕ: голова не подтвердила сохранение конфига")
+            return False
         return True
 
     def close(self) -> None:
@@ -608,7 +624,7 @@ class Head:
 
 
 TFTP_IP = "91.233.47.133"                  # наш приёмник конфигов (уже работает, решение владельца)
-CONFIGS = "/var/lib/equip/configs_backup"  # куда приёмник складывает снятые конфиги, по датам
+CONFIGS = config.data_file("configs_backup")  # куда приёмник складывает снятые конфиги, по датам
 
 
 def config_file_stamp(name: str) -> tuple[str, float]:
@@ -997,7 +1013,7 @@ def check_head(dev: int) -> int:
         return 0                              # голова выключена галочкой — тихо ничего не делаем
     plan = build_plan(quiet=True)
     state = state_all(dev)
-    if not state:                             # первый раз: снять, что уже стоит, чтобы не переписывать всё
+    if not state_initialized(dev):            # первый раз: снять, что уже стоит, чтобы не переписывать всё
         state = state_from_head(dev)
         state_save(dev, state)
         log(f"состояние снято с головы {dev}: {len(state)} ONU")

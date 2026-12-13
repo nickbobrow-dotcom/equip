@@ -19,7 +19,10 @@ import sqlite3
 import struct
 import sys
 
-DB = "/var/lib/equip/equip.sqlite3"
+import config
+config.load_env()
+
+DB = config.db_path()
 
 # Диагностика ограничена по объёму: больше 50 строк в ответе обычно не нужно
 ROW_LIMIT = 50

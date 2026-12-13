@@ -38,31 +38,46 @@ git -C "$ROOT" checkout "$TARGET"
 echo "── зависимости"
 "$ROOT/.venv/bin/pip" install -r "$ROOT/requirements.txt"
 
-echo "── схема (идемпотентно, без смены пользователей)"
+echo "── схема и миграции"
 "$ROOT/equipctl" init --no-admin --schema "$ROOT/schema.sql"
+"$ROOT/equipctl" migrate --root "$ROOT"
+
+PORT="$("$ROOT/equipctl" env EQUIP_PORT --default 9200)"
+HOST="$("$ROOT/equipctl" env EQUIP_HOST --default 127.0.0.1)"
+PREFIX="$("$ROOT/equipctl" env EQUIP_PREFIX --default "")"
+DB="$("$ROOT/equipctl" env EQUIP_DB --default "$DATA/equip.sqlite3")"
+DATA="$("$ROOT/equipctl" env EQUIP_DATA --default "$(dirname "$DB")")"
+
+echo "── расписание"
+if [ -f /etc/systemd/system/equip-web.service ]; then
+  "$ROOT/equipctl" schedule render --format systemd --root "$ROOT" \
+    --python "$ROOT/.venv/bin/python" --data "$DATA" --prefix "$PREFIX" \
+    --host "$HOST" --port "$PORT" --out /etc/systemd/system >/dev/null
+  systemctl daemon-reload
+elif [ -d /etc/cron.d ]; then
+  tmp="$(mktemp)"
+  "$ROOT/equipctl" schedule render --format cron --root "$ROOT" \
+    --python "$ROOT/.venv/bin/python" --data "$DATA" --prefix "$PREFIX" \
+    --host "$HOST" --port "$PORT" > "$tmp"
+  install -m 0644 "$tmp" /etc/cron.d/equip
+  rm -f "$tmp"
+fi
 
 echo "── перезапуск"
-if [ -f "$ROOT/.env" ]; then
-  # shellcheck disable=SC1091
-  set -a
-  . "$ROOT/.env"
-  set +a
-fi
 if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files equip-web.service >/dev/null 2>&1; then
   systemctl restart equip-web.service
 else
   pid="$(pgrep -f "^$ROOT/.venv/bin/python .*web/app.py" || true)"
   if [ -n "$pid" ]; then
     kill $pid
-    echo "веб остановлен; cron-сторож поднимет его в течение двух минут"
-  else
-    echo "процесс веба не найден — проверьте запуск вручную"
   fi
+  (cd "$ROOT" && setsid env EQUIP_PREFIX="$PREFIX" "$ROOT/.venv/bin/python" web/app.py \
+     >> "$DATA/web.log" 2>&1 &)
 fi
 
 ok=0
-for _ in $(seq 1 40); do
-  if curl -fsS -m 3 "http://127.0.0.1:${EQUIP_PORT:-9200}/healthz" >/dev/null 2>&1; then ok=1; break; fi
+for _ in $(seq 1 60); do
+  if curl -fsS -m 3 "http://$HOST:$PORT/healthz" >/dev/null 2>&1; then ok=1; break; fi
   sleep 2
 done
 if [ "$ok" = 1 ]; then

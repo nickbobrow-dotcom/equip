@@ -33,7 +33,7 @@ class Setting:
 
 GROUPS: tuple[tuple[str, str, str], ...] = (
     ("billing", "Биллинг", "Felix 3: адрес и таймаут мостика"),
-    ("collect", "Сбор MAC и портов", "Коммутаторы и история адресов"),
+    ("collect", "История MAC", "Коммутаторы и срок хранения адресов"),
     ("olt", "PON и шейпер", "Терминалы и ограничение скорости"),
 )
 
@@ -47,8 +47,7 @@ SETTINGS: tuple[Setting, ...] = (
             "Сколько ждать ответ мостика.", min=5, max=600),
 
     Setting("mac_keep_days", "Хранить историю MAC, дней", "collect", "int", "90",
-            "Срок хранения изученных адресов; та же настройка на «Обслуживании».",
-            min=1, max=3650),
+            "Срок хранения изученных адресов.", min=1, max=3650),
 
     Setting("shaper.enabled", "Шейпер включён", "olt", "bool", "1",
             "Общий выключатель; головы с галочкой «ограничивать скорость»."),
@@ -57,6 +56,34 @@ SETTINGS: tuple[Setting, ...] = (
 )
 
 BY_KEY = {s.key: s for s in SETTINGS}
+
+
+def module_settings() -> list[tuple[object, Setting]]:
+    """Настройки зарегистрированных модулей: [(модуль, Setting)]."""
+    try:
+        import modules.registry as modreg  # noqa: PLC0415 — реестр может быть ещё не импортирован
+    except ImportError:
+        return []
+    out: list[tuple[object, Setting]] = []
+    for module in modreg.all_modules():
+        for spec in module.settings:
+            if isinstance(spec, Setting):
+                out.append((module, spec))
+    return out
+
+
+def all_settings() -> list[Setting]:
+    return list(SETTINGS) + [spec for _module, spec in module_settings()]
+
+
+def spec_for(key: str) -> Setting | None:
+    spec = BY_KEY.get(key)
+    if spec is not None:
+        return spec
+    for _module, candidate in module_settings():
+        if candidate.key == key:
+            return candidate
+    return None
 
 
 def ensure_table(conn: sqlite3.Connection) -> None:
@@ -73,7 +100,7 @@ def db_value(conn: sqlite3.Connection, key: str) -> str | None:
 
 def effective(conn: sqlite3.Connection, key: str) -> str:
     """Действующее значение: для секрета — .env/окружение, иначе база или default."""
-    spec = BY_KEY.get(key)
+    spec = spec_for(key)
     if spec is None:
         return ""
     if spec.secret:
@@ -84,7 +111,7 @@ def effective(conn: sqlite3.Connection, key: str) -> str:
 
 def source(conn: sqlite3.Connection, key: str) -> str:
     """Откуда взято значение — для подписи в интерфейсе."""
-    spec = BY_KEY.get(key)
+    spec = spec_for(key)
     if spec is None:
         return "default"
     if spec.secret:
@@ -93,7 +120,7 @@ def source(conn: sqlite3.Connection, key: str) -> str:
 
 
 def secret_present(key: str) -> bool:
-    spec = BY_KEY.get(key)
+    spec = spec_for(key)
     return bool(spec and spec.secret and config.env_value(spec.env_key)[0])
 
 
@@ -103,7 +130,11 @@ def validate(spec: Setting, raw: str) -> tuple[bool, str, str]:
     if spec.readonly:
         return False, text, "поле только для чтения"
     if spec.kind == "bool":
-        return True, "1" if text in ("1", "on", "true", "да") else "0", ""
+        if text in ("1", "on", "true", "да"):
+            return True, "1", ""
+        if text in ("", "0", "off", "false", "нет"):
+            return True, "0", ""
+        return False, text, "нужно да или нет"
     if spec.kind == "int":
         if not text:
             return False, text, "нужно число"
@@ -123,42 +154,69 @@ def validate(spec: Setting, raw: str) -> tuple[bool, str, str]:
         return False, text, "значение не из списка"
     if spec.kind == "path" and not text:
         return False, text, "путь не указан"
+    if spec.key == "billing.bridge_url" and text and not re.match(r"^https?://", text):
+        return False, text, "нужен адрес http:// или https://"
     if not text and not spec.secret:
         return True, "", ""
     return True, text, ""
 
 
-def save(conn: sqlite3.Connection, key: str, raw: str) -> tuple[bool, str]:
-    """Сохраняет настройку. Секрет уходит в .env, остальное — в settings."""
-    spec = BY_KEY.get(key)
-    if spec is None:
-        return False, "неизвестная настройка"
-    ok, value, err = validate(spec, raw)
-    if not ok:
-        return False, err
-    if spec.secret:
-        if value == "":
-            return True, ""          # пустое поле = не менять
-        try:
-            config.update_env({spec.env_key: value})
-        except OSError as exc:
-            return False, f"не удалось записать .env: {exc}"
-        return True, ""
+def save_many(conn: sqlite3.Connection, values: dict[str, str]) -> tuple[bool, list[str], list[str]]:
+    """Проверяет все поля и пишет одной транзакцией; при ошибке не меняет ничего."""
+    prepared: list[tuple[Setting, str]] = []
+    errors: list[str] = []
+    for key, raw in values.items():
+        spec = spec_for(key)
+        if spec is None:
+            errors.append(f"{key}: неизвестная настройка")
+            continue
+        ok, value, err = validate(spec, raw)
+        if not ok:
+            errors.append(f"{spec.label}: {err}")
+            continue
+        prepared.append((spec, value))
+    if errors:
+        return False, errors, []
     ensure_table(conn)
-    conn.execute("INSERT INTO settings(key, value) VALUES(?,?) "
-                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
-    conn.commit()
-    return True, ""
+    try:
+        for spec, value in prepared:
+            if spec.secret:
+                if value == "":
+                    continue
+                config.update_env({spec.env_key: value})
+            else:
+                conn.execute("INSERT INTO settings(key, value) VALUES(?,?) "
+                             "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (spec.key, value))
+        conn.commit()
+    except (OSError, sqlite3.Error) as exc:
+        conn.rollback()
+        return False, [f"не удалось сохранить: {exc}"], []
+    return True, [], [spec.key for spec, _value in prepared]
+
+
+def save(conn: sqlite3.Connection, key: str, raw: str) -> tuple[bool, str]:
+    """Сохраняет одну настройку; общий путь — save_many."""
+    ok, errors, _keys = save_many(conn, {key: raw})
+    return ok, ("; ".join(errors) if errors else "")
 
 
 def masked(conn: sqlite3.Connection, key: str) -> str:
-    spec = BY_KEY.get(key)
+    spec = spec_for(key)
     if spec and spec.secret:
         return "***" if secret_present(key) else ""
     return effective(conn, key)
 
 
 def grouped() -> list[tuple[str, str, str, list[Setting]]]:
-    """[(код, название, пояснение, настройки)] в порядке GROUPS."""
-    return [(code, label, note, [s for s in SETTINGS if s.group == code])
-            for code, label, note in GROUPS]
+    """[(код, название, пояснение, настройки)] в порядке GROUPS и модулей."""
+    groups = list(GROUPS)
+    known = {code for code, _label, _note in groups}
+    for module, spec in module_settings():
+        code = spec.group or getattr(module, "code", "")
+        if code and code not in known:
+            groups.append((code, getattr(module, "title", code),
+                           getattr(module, "description", "")))
+            known.add(code)
+    items = all_settings()
+    return [(code, label, note, [s for s in items if s.group == code])
+            for code, label, note in groups]

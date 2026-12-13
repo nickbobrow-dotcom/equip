@@ -16,15 +16,16 @@
 """
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
 import sys
 from collections import Counter
 
-sys.path.insert(0, "/var/www/equip")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import olt_shaper as S  # noqa: E402
 
-DB = "/var/lib/equip/equip.sqlite3"
+DB = S.DB
 
 
 def enabled_heads() -> list[int]:
@@ -163,6 +164,12 @@ def check_head(dev: int, keep: str | None = None) -> int:
 
 
 def main() -> int:
+    if S.setting("shaper.enabled", "1") != "1":
+        print("шейпер выключен в настройках (shaper.enabled=0)")
+        return 0
+    if S.setting("billing.enabled", "1") != "1":
+        print("сбор из биллинга выключен в настройках (billing.enabled=0)")
+        return 0
     keep = None
     if "--keep" in sys.argv:
         try:

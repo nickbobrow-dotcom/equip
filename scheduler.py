@@ -56,17 +56,25 @@ JOBS: tuple[Job, ...] = (
 def all_jobs() -> tuple[Job, ...]:
     """Штатные задачи плюс задачи зарегистрированных модулей."""
     extra = tuple(job for module in modreg.all_modules() for job in module.jobs)
-    return JOBS + extra
+    jobs = JOBS + extra
+    seen: set[str] = set()
+    for job in jobs:
+        if job.key in seen:
+            raise ValueError(f"повтор ключа задачи: {job.key}")
+        seen.add(job.key)
+    return jobs
 
 
 def _q(value: str) -> str:
     return shlex.quote(value)
 
 
-def render_cron(root: str, python: str, data: str, prefix: str = "") -> str:
+def render_cron(root: str, python: str, data: str, prefix: str = "",
+                host: str = "127.0.0.1", port: int = 9200) -> str:
     """Текст для /etc/cron.d/equip. Пути и аргументы экранируются."""
     web = f"{_q(python)} {_q(os.path.join(root, 'web/app.py'))}"
     env = f"env EQUIP_PREFIX={_q(prefix)} " if prefix else ""
+    health = f"http://{host}:{port}/healthz"
     lines = [
         "SHELL=/bin/bash",
         "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -74,7 +82,7 @@ def render_cron(root: str, python: str, data: str, prefix: str = "") -> str:
         "",
         "# Веб-сервис: запуск после загрузки и сторож раз в две минуты.",
         f"@reboot root cd {_q(root)} && setsid {env}{web} >> {_q(data + '/web.log')} 2>&1",
-        f"*/2 * * * * root curl -fsS -m 6 http://127.0.0.1:9200/healthz >/dev/null 2>&1 || "
+        f"*/2 * * * * root curl -fsS -m 6 {_q(health)} >/dev/null 2>&1 || "
         f"(cd {_q(root)} && setsid {env}{web} >> {_q(data + '/web.log')} 2>&1 &)",
         "",
     ]
@@ -110,6 +118,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory={root}
 EnvironmentFile=-{env_file}
+{f'Environment=EQUIP_PREFIX={prefix}' if prefix else ''}
 ExecStart={python} {os.path.join(root, "web/app.py")}
 Restart=always
 RestartSec=3

@@ -14,13 +14,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 
-sys.path.insert(0, "/var/www/equip")
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
+import config  # noqa: E402
+config.load_env()
 import equip_core as core  # noqa: E402
 
-MAP_PATH = "/etc/equip/addresses_147.json"
+MAP_PATH = os.environ.get("EQUIP_ADDRESSES_MAP", "/etc/equip/addresses_147.json")
 
 
 def norm(text: str | None) -> str:

@@ -4,9 +4,15 @@
 Правят на странице «Обслуживание», читают уборки в `collect.py` и `olt.py`.
 Идемпотентно.
 """
+import os
 import sqlite3
+import sys
 
-DB = "/var/lib/equip/equip.sqlite3"
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
+import config  # noqa: E402
+config.load_env()
+DB = config.db_path()
 DEFAULTS = {
     "mac_keep_days": "90",      # сколько дней хранить историю мест MAC
 }

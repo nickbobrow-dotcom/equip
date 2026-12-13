@@ -25,11 +25,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sqlite3
 import sys
 from datetime import datetime
 
-sys.path.insert(0, "/var/www/equip")
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
+import config  # noqa: E402
+config.load_env()
 import equip_core as core  # noqa: E402
 
 NET_STALE = 300        # насколько свежим должен быть ответ, чтобы им пользоваться сборщику

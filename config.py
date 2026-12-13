@@ -13,7 +13,44 @@ import tempfile
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_ENV_FILE = os.path.join(PROJECT_DIR, ".env")
-_SAFE_VALUE = re.compile(r"^[A-Za-z0-9_./:@?&=+%*,~-]*$")
+DEFAULT_DATA_DIR = "/var/lib/equip"
+_SAFE_VALUE = re.compile(r"^[A-Za-z0-9_./:@%+,-]*$")
+
+
+def project_dir() -> str:
+    return PROJECT_DIR
+
+
+def db_path(default: str = "") -> str:
+    """Путь к базе: окружение/.env, иначе default или каталог данных по умолчанию."""
+    value, _src = env_value("EQUIP_DB")
+    if value:
+        return value
+    return default or os.path.join(DEFAULT_DATA_DIR, "equip.sqlite3")
+
+
+def data_dir(default: str = "") -> str:
+    """Каталог данных: EQUIP_DATA, иначе каталог файла базы."""
+    value, _src = env_value("EQUIP_DATA")
+    if value:
+        return os.path.abspath(value)
+    raw = env_value("EQUIP_DB")[0]
+    if raw:
+        return os.path.dirname(os.path.abspath(raw)) or "."
+    return default or DEFAULT_DATA_DIR
+
+
+def data_file(name: str) -> str:
+    return os.path.join(data_dir(), name)
+
+
+def project_file(name: str) -> str:
+    return os.path.join(PROJECT_DIR, name)
+
+
+def session_key(default: str = "/etc/equip/session.key") -> str:
+    value, _src = env_value("EQUIP_SESSION_KEY")
+    return value or default
 
 
 def env_path(path: str | None = None) -> str:
@@ -30,8 +67,17 @@ def _unquote(value: str) -> str:
     value = value.strip()
     if len(value) >= 2 and value[0] == value[-1] == '"':
         body = value[1:-1]
-        return (body.replace("\\n", "\n").replace('\\"', '"')
-                .replace("\\\\", "\\"))
+        out: list[str] = []
+        i = 0
+        while i < len(body):
+            if body[i] == "\\" and i + 1 < len(body):
+                nxt = body[i + 1]
+                out.append({"n": "\n", '"': '"', "\\": "\\", "$": "$", "`": "`"}.get(nxt, nxt))
+                i += 2
+                continue
+            out.append(body[i])
+            i += 1
+        return "".join(out)
     if len(value) >= 2 and value[0] == value[-1] == "'":
         return value[1:-1]
     return value
@@ -75,7 +121,9 @@ def _format_value(value: str) -> str:
     value = str(value)
     if _SAFE_VALUE.match(value):
         return value
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+    safe = (value.replace("\\", "\\\\").replace('"', '\\"')
+            .replace("$", "\\$").replace("`", "\\`").replace("\n", "\\n"))
+    return '"' + safe + '"'
 
 
 def update_env(values: dict[str, str], path: str | None = None) -> str:

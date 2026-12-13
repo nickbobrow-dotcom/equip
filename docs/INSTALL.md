@@ -23,7 +23,7 @@ sudo ./deploy/install.sh --systemd
 ```bash
 sudo ./deploy/install.sh --cron             # cron вместо systemd
 sudo ./deploy/install.sh --prefix /equip    # панель под путём /equip/
-sudo ./deploy/install.sh --admin-password '...'
+sudo env EQUIP_ADMIN_PASSWORD='...' ./deploy/install.sh   # пароль не в аргументах процесса
 ```
 
 После установки:

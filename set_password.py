@@ -7,10 +7,12 @@
 """
 from __future__ import annotations
 
+import os
 import sys
 
-sys.path.insert(0, "/var/www/equip")
-sys.path.insert(0, "/var/www/equip/web")
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "web"))
 
 import app as webapp  # noqa: E402
 

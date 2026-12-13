@@ -5,13 +5,17 @@
 и кандидат до фильтра просто не доходил. Функций нормализации в sqlite нет, поэтому
 копии считаются заранее и хранятся в самих таблицах. Идемпотентно, безопасно повторять.
 """
+import os
 import sqlite3
 import sys
 
-sys.path.insert(0, "/var/www/equip")
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
+import config  # noqa: E402
+config.load_env()
 import equip_core as core  # noqa: E402
 
-DB = "/var/lib/equip/equip.sqlite3"
+DB = config.db_path()
 COLS = {
     "subscribers": [("phone_digits", "phone"), ("name_key", "name"), ("address_key", "address")],
     "assets": [("name_key", "name"), ("mac_key", "mac")],
@@ -33,7 +37,11 @@ def main() -> int:
     conn = sqlite3.connect(DB, timeout=120)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=60000")
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     for table, cols in COLS.items():
+        if table not in tables:
+            print(f"{table}: таблицы нет — пропущено")
+            continue
         have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
         for col, _src in cols:
             if col not in have:
@@ -61,8 +69,10 @@ def main() -> int:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_sub_phone_digits ON subscribers(phone_digits)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_sub_name_key ON subscribers(name_key)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_sub_address_key ON subscribers(address_key)")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_assets_mac_key ON assets(mac_key)")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_onus_serial_key ON onus(serial_key)")
+    if "assets" in tables:
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_assets_mac_key ON assets(mac_key)")
+    if "onus" in tables:
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_onus_serial_key ON onus(serial_key)")
     conn.commit()
     print("индексы готовы")
     conn.close()

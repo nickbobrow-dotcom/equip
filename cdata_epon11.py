@@ -23,22 +23,25 @@ import sys
 import tarfile
 import time
 
-sys.path.insert(0, "/var/lib/equip/scripts")   # hpe1910_recon: чистка терминала и учётки
-sys.path.insert(0, "/var/www/equip")
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
 
+import config  # noqa: E402
+config.load_env()
+sys.path.insert(0, config.data_dir("scripts"))
 import olt_shaper as S  # noqa: E402
 
 PROFILE = "cdata_fd1108s"
-TFTP_IP = "91.233.47.133"
-ARCH = "/var/lib/equip/configs_backup"      # лоток приёмника
-SNAP = "/var/lib/equip/snapshots"           # снимки для ЧТЕНИЯ (не резервные копии)
-TFTP_LOG = "/var/lib/equip/tftp.log"
+TFTP_IP = S.TFTP_IP
+ARCH = config.data_file("configs_backup")      # лоток приёмника
+SNAP = config.data_file("snapshots")           # снимки для ЧТЕНИЯ (не резервные копии)
+TFTP_LOG = config.data_file("tftp.log")
 PAGE = re.compile(r"Press any key|--More--|More:", re.I)
 BAD = re.compile(r"Error|Bad command|Invalid parameter|Too many parameters|does not exist", re.I)
 CLASS = {251: 300, 252: 400, 253: 500, 254: 800, 255: 1000}
 
 TODO: dict[int, dict[int, int]] = {}        # голова -> {индекс ONU: кбит/с}, что разошлось
-FAILS = "/var/lib/equip/epon11_fails.json"  # отсечка повторов: {индекс ONU: [время, счётчик]}
+FAILS = config.data_file("epon11_fails.json")  # отсечка повторов: {индекс ONU: [время, счётчик]}
 BACKOFF = 1800                              # не дёргать ONU чаще, чем раз в полчаса
 
 # ONU, которые не принимают тарифное значение целиком («Bad value» на 102400):

@@ -5,15 +5,17 @@
 Запуск: /var/www/equip/.venv/bin/python equip_smoke.py [базовый-URL]
 """
 import http.client
+import os
 import re
 import sys
 
-sys.path.insert(0, "/var/www/equip/web")
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(ROOT, "web"))
 import app  # noqa: E402
 
-HOST = "127.0.0.1"
-PORT = 9200
-PREFIX = "/equip"
+HOST = os.environ.get("EQUIP_HOST", "127.0.0.1")
+PORT = int(os.environ.get("EQUIP_PORT", "9200"))
+PREFIX = os.environ.get("EQUIP_PREFIX", "").rstrip("/")
 
 
 def fetch(path, token):
