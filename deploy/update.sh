@@ -4,7 +4,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="${EQUIP_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
-DATA="${EQUIP_DATA:-/var/lib/equip}"
+DATA="${EQUIP_DATA:-$ROOT/data}"
 TARGET="${1:-}"
 
 if [ "$(id -u)" != "0" ]; then

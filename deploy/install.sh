@@ -5,8 +5,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="${EQUIP_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
-DATA="${EQUIP_DATA:-/var/lib/equip}"
-CONF="${EQUIP_CONFIG:-/etc/equip}"
+DATA="${EQUIP_DATA:-$ROOT/data}"
+CONF="${EQUIP_CONFIG:-$ROOT/config}"
 PYTHON="${PYTHON:-python3}"
 SCHEDULER="${EQUIP_SCHEDULER:-systemd}"
 PREFIX="${EQUIP_PREFIX:-}"
@@ -54,6 +54,7 @@ EQUIP_PORT=9200
 EQUIP_PREFIX=$PREFIX
 EQUIP_DB=$DATA/equip.sqlite3
 EQUIP_SCHEMA=$ROOT/schema.sql
+EQUIP_SESSION_KEY=$CONF/session.key
 EOF
   chmod 600 "$ROOT/.env"
 fi

@@ -43,11 +43,11 @@ JOBS: tuple[Job, ...] = (
     Job("alive", "Проверка доступности", "alive.py", "--all",
         "*/2 * * * *", "*-*-* *:0/2:00", "alive.lock", "alive.log"),
     Job("shaper-check", "Сверка шейпера", "olt_shaper.py", "--check",
-        "*/5 * * * *", "*-*-* *:0/5:00", "shaper.lock", "/var/log/olt_shaper.log"),
+        "*/5 * * * *", "*-*-* *:0/5:00", "shaper.lock", "olt_shaper.log"),
     Job("shaper-hourly", "Сверка головы", "olt_shaper_check.py", "--fix",
-        "30 * * * *", "*-*-* *:30:00", "shaper.lock", "/var/log/olt_shaper_check.log", 900),
+        "30 * * * *", "*-*-* *:30:00", "shaper.lock", "olt_shaper_check.log", 900),
     Job("shaper-daily", "Глубокая сверка головы", "olt_shaper_check.py", "--fix",
-        "40 4 * * *", "*-*-* 04:40:00", "shaper.lock", "/var/log/olt_shaper_check.log", 900),
+        "40 4 * * *", "*-*-* 04:40:00", "shaper.lock", "olt_shaper_check.log", 900),
     Job("dhcp82", "Аренды option82", "dhcp82.py", "",
         "*/5 * * * *", "*-*-* *:0/5:00", "dhcp82.lock", "dhcp82.log"),
 )
@@ -70,11 +70,12 @@ def _q(value: str) -> str:
 
 
 def render_cron(root: str, python: str, data: str, prefix: str = "",
-                host: str = "127.0.0.1", port: int = 9200) -> str:
+                host: str = "127.0.0.1", port: int = 9200, log_dir: str = "") -> str:
     """Текст для /etc/cron.d/equip. Пути и аргументы экранируются."""
     web = f"{_q(python)} {_q(os.path.join(root, 'web/app.py'))}"
     env = f"env EQUIP_PREFIX={_q(prefix)} " if prefix else ""
     health = f"http://{host}:{port}/healthz"
+    log_base = log_dir or data
     lines = [
         "SHELL=/bin/bash",
         "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -89,7 +90,7 @@ def render_cron(root: str, python: str, data: str, prefix: str = "",
     for job in all_jobs():
         cmd = f"{_q(python)} {_q(os.path.join(root, job.script))} {job.args}".rstrip()
         lock = os.path.join(data, job.lock)
-        log = job.log if os.path.isabs(job.log) else os.path.join(data, job.log)
+        log = job.log if os.path.isabs(job.log) else os.path.join(log_base, job.log)
         flock = f"flock -w {job.wait}" if job.wait else "flock -n"
         lines.append(f"# {job.title}")
         lines.append(f"{job.cron} root {flock} {_q(lock)} {cmd} >> {_q(log)} 2>&1")

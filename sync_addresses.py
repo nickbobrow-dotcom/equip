@@ -26,8 +26,7 @@ sys.path.insert(0, ROOT)
 import config  # noqa: E402
 config.load_env()
 import equip_core as core  # noqa: E402
-
-SUPPORT_DIR = os.environ.get("EQUIP_SUPPORT_DIR") or "/root/vntel-support/scripts/bill"
+import settings_schema as st  # noqa: E402
 
 PART_RE = re.compile(r"^\s*(?P<nasp>[^,]+),\s*(?P<street>[^,]+),\s*(?:д\.\s*)?(?P<house>[^,]+?)\s*(?:,\s*(?P<flat>.+))?$")
 
@@ -52,10 +51,18 @@ def norm(text: str | None) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+def _billing_setting(key: str, default: str = "") -> str:
+    conn = core.connect()
+    try:
+        return st.effective(conn, key) or default
+    finally:
+        conn.close()
+
+
 def _felix_http() -> tuple[urllib.request.OpenerDirector, str]:
-    base = config.env_value("FELIX_URL", "https://bill.vn-tel.ru")[0].rstrip("/")
+    base = _billing_setting("billing.felix_url", "https://bill.vn-tel.ru").rstrip("/")
     ctx = ssl.create_default_context()
-    if config.env_value("FELIX_INSECURE")[0] == "1":
+    if _billing_setting("billing.insecure_tls") == "1":
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
     jar = http.cookiejar.CookieJar()
@@ -68,9 +75,11 @@ def _felix_http() -> tuple[urllib.request.OpenerDirector, str]:
 
 
 def _felix_local(method: str) -> str:
-    """Запрос к API Felix без внешнего модуля поддержки; логин/пароль — из .env."""
-    login = config.env_value("FELIX_LOGIN")[0]
-    password = config.env_value("FELIX_PASSWORD")[0]
+    """Запрос к API Felix; логин/пароль — из настроек и .env."""
+    login = _billing_setting("billing.login")
+    password = _billing_setting("billing.password")
+    if not login or not password:
+        raise SystemExit("не заданы логин/пароль Felix в настройках биллинга")
     opener, base = _felix_http()
     data = urllib.parse.urlencode({"action_id": "AUTH", "login": login,
                                    "password": password, "remember": "1"}).encode()
@@ -78,7 +87,7 @@ def _felix_local(method: str) -> str:
     with opener.open(req, timeout=30) as resp:
         page = resp.read().decode("utf-8", "ignore")
     if "Авторизация" in page:
-        raise SystemExit("не удалось войти в новый биллинг (FELIX_LOGIN/FELIX_PASSWORD)")
+        raise SystemExit("не удалось войти в новый биллинг (проверьте логин/пароль Felix)")
     data = urllib.parse.urlencode({"method": method}).encode()
     req = urllib.request.Request(base + "/php/api.php", data=data,
                                  headers={"User-Agent": "Mozilla/5.0",
@@ -88,22 +97,7 @@ def _felix_local(method: str) -> str:
 
 
 def fetch_catalog() -> list[dict]:
-    login = config.env_value("FELIX_LOGIN")[0]
-    password = config.env_value("FELIX_PASSWORD")[0]
-    if login and password:
-        resp = _felix_local("cat_address.address.get")
-    else:
-        if not os.path.isdir(SUPPORT_DIR):
-            raise SystemExit("нет FELIX_LOGIN/FELIX_PASSWORD и каталога EQUIP_SUPPORT_DIR")
-        if SUPPORT_DIR not in sys.path:
-            sys.path.insert(0, SUPPORT_DIR)
-        try:
-            import felix  # noqa: PLC0415  (старый модуль поддержки, если он есть)
-        except ImportError as exc:
-            raise SystemExit(f"нет клиента Felix: {exc}") from exc
-        if not felix.login():
-            raise SystemExit("не удалось войти в новый биллинг")
-        resp = felix.api("cat_address.address.get")
+    resp = _felix_local("cat_address.address.get")
     m = re.search(r"<!--#\s*(\{.*?\})\s*#-->", resp, re.S)
     if not m:
         raise SystemExit("в ответе биллинга нет JSON со справочником адресов")

@@ -54,12 +54,18 @@ BASE = 1_000_000          # такт tcont/upstream — не трогаем, л�
 CBS_MS = 50               # буфер полосы на ZTE: 50 мс, в килобайтах
 TCONT = "UP-200mb"        # существующий upstream-профиль, общий для всех ONU
 
-# Куда голова выгружает конфиг по FTP. Приёмник — /var/lib/equip/scripts/ftp_drop.py на 133,
-# открыт только для подсети оборудования (192.168.80.0/20), файлы по папкам <ip головы>.
-FTP_HOST = config.env_value("EQUIP_FTP_HOST", "91.233.47.133")[0]
-FTP_CREDS = config.env_value("EQUIP_FTP_CREDS", "/etc/equip/ftp-drop.creds")[0]
+# Куда голова выгружает конфиг по FTP. Адрес и файл доступа — в настройках
+# «PON и шейпер»; каталог приёмника — в каталоге данных.
 FTP_DROP = config.data_file("ftpdrop")
 DEFAULT_LINE = "200mb"    # профиль, на котором сейчас сидят все ONU
+
+
+def _ftp_host() -> str:
+    return S.setting("shaper.ftp_host", "") or S.setting("shaper.tftp_host", "")
+
+
+def _ftp_creds_path() -> str:
+    return S.setting("shaper.ftp_creds", "")
 
 
 class Session:
@@ -266,7 +272,11 @@ _TEXT: dict[int, str] = {}          # последний снятый конфи
 
 
 def _ftp_creds() -> tuple[str, str]:
-    d = dict(l.split("=", 1) for l in open(FTP_CREDS).read().splitlines() if "=" in l)
+    path = _ftp_creds_path()
+    if not path:
+        raise RuntimeError("не задан файл доступа FTP в настройках шейпера")
+    with open(path, encoding="utf-8") as fh:
+        d = dict(l.split("=", 1) for l in fh.read().splitlines() if "=" in l)
     return d["user"].strip(), d["pass"].strip()
 
 
@@ -277,9 +287,12 @@ def config_via_ftp(s: Session, ip: str) -> str | None:
     перезагрузку, и именно его сравниваем с планом. Пароль в вывод не попадает.
     """
     user, pw = _ftp_creds()
+    host = _ftp_host()
+    if not host:
+        return None
     path = os.path.join(FTP_DROP, ip, "startrun.dat")
     before = os.path.getmtime(path) if os.path.exists(path) else 0
-    out = s.cmd(f"upload cfg startrun.dat ftp ip {FTP_HOST} user {user} password {pw}", 3.0, 180.0)
+    out = s.cmd(f"upload cfg startrun.dat ftp ip {host} user {user} password {pw}", 3.0, 180.0)
     if "Successfully" not in out:
         return None
     for _ in range(20):

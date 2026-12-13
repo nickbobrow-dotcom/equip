@@ -45,6 +45,14 @@ SETTINGS: tuple[Setting, ...] = (
             "База адреса; метод добавляется к нему при запросе."),
     Setting("billing.timeout", "Таймаут запроса, секунд", "billing", "int", "180",
             "Сколько ждать ответ мостика.", min=5, max=600),
+    Setting("billing.felix_url", "Адрес Felix", "billing", "text", "https://bill.vn-tel.ru",
+            "Вход в биллинг для справочника адресов."),
+    Setting("billing.login", "Логин Felix", "billing", "text", "",
+            "Учётная запись для API справочника адресов."),
+    Setting("billing.password", "Пароль Felix", "billing", "text", "",
+            "Хранится только в .env; пустое поле — не менять.", secret=True, env_key="FELIX_PASSWORD"),
+    Setting("billing.insecure_tls", "Не проверять TLS Felix", "billing", "bool", "0",
+            "Включать только если у биллинга самоподписанный сертификат."),
 
     Setting("mac_keep_days", "Хранить историю MAC, дней", "collect", "int", "90",
             "Срок хранения изученных адресов.", min=1, max=3650),
@@ -53,6 +61,12 @@ SETTINGS: tuple[Setting, ...] = (
             "Общий выключатель; головы с галочкой «ограничивать скорость»."),
     Setting("shaper.tftp_host", "Приёмник конфигов TFTP", "olt", "text", "91.233.47.133",
             "Куда голова выгружает saved-config."),
+    Setting("shaper.ftp_host", "Приёмник конфигов FTP", "olt", "text", "",
+            "Куда голова ZTE выгружает конфиг; пусто — как TFTP."),
+    Setting("shaper.ftp_creds", "Файл доступа FTP", "olt", "text", "",
+            "Путь к файлу с логином и паролем приёмника."),
+    Setting("shaper.log_path", "Журнал шейпера", "olt", "text", "",
+            "Файл журнала; пусто — в каталоге данных."),
 )
 
 BY_KEY = {s.key: s for s in SETTINGS}

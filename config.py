@@ -13,7 +13,7 @@ import tempfile
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_ENV_FILE = os.path.join(PROJECT_DIR, ".env")
-DEFAULT_DATA_DIR = "/var/lib/equip"
+DEFAULT_DATA_DIR = os.path.join(PROJECT_DIR, "data")
 _SAFE_VALUE = re.compile(r"^[A-Za-z0-9_./:@%+,-]*$")
 
 
@@ -22,11 +22,11 @@ def project_dir() -> str:
 
 
 def db_path(default: str = "") -> str:
-    """Путь к базе: окружение/.env, иначе default или каталог данных по умолчанию."""
+    """Путь к базе: окружение/.env, иначе default или каталог данных."""
     value, _src = env_value("EQUIP_DB")
     if value:
         return value
-    return default or os.path.join(DEFAULT_DATA_DIR, "equip.sqlite3")
+    return default or os.path.join(data_dir(), "equip.sqlite3")
 
 
 def data_dir(default: str = "") -> str:
@@ -40,6 +40,12 @@ def data_dir(default: str = "") -> str:
     return default or DEFAULT_DATA_DIR
 
 
+def log_dir(default: str = "") -> str:
+    """Каталог журналов: EQUIP_LOG_DIR, иначе каталог данных."""
+    value, _src = env_value("EQUIP_LOG_DIR")
+    return os.path.abspath(value) if value else (default or data_dir())
+
+
 def data_file(name: str) -> str:
     return os.path.join(data_dir(), name)
 
@@ -48,9 +54,9 @@ def project_file(name: str) -> str:
     return os.path.join(PROJECT_DIR, name)
 
 
-def session_key(default: str = "/etc/equip/session.key") -> str:
+def session_key(default: str = "") -> str:
     value, _src = env_value("EQUIP_SESSION_KEY")
-    return value or default
+    return value or default or os.path.join(data_dir(), "session.key")
 
 
 def env_path(path: str | None = None) -> str:

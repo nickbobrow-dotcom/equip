@@ -32,7 +32,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 
 
 def db_path(arg: str | None) -> str:
-    return arg or os.environ.get("EQUIP_DB", "/var/lib/equip/equip.sqlite3")
+    return arg or os.environ.get("EQUIP_DB") or os.path.join(ROOT, "data", "equip.sqlite3")
 
 
 def connect(path: str) -> sqlite3.Connection:
@@ -233,7 +233,7 @@ def cmd_schedule(args) -> int:
     python = args.python or os.path.join(root, ".venv/bin/python")
     if not os.path.exists(python):
         python = sys.executable
-    data = args.data or os.environ.get("EQUIP_DATA") or config.data_dir("/var/lib/equip")
+    data = args.data or os.environ.get("EQUIP_DATA") or config.data_dir()
     prefix = args.prefix if args.prefix is not None else os.environ.get("EQUIP_PREFIX", "")
     host = args.host or os.environ.get("EQUIP_HOST", "127.0.0.1")
     try:
@@ -241,7 +241,7 @@ def cmd_schedule(args) -> int:
     except ValueError:
         port = 9200
     if args.format == "cron":
-        print(scheduler.render_cron(root, python, data, prefix, host, port), end="")
+        print(scheduler.render_cron(root, python, data, prefix, host, port, config.log_dir()), end="")
         return 0
     if not args.out:
         print("для systemd нужен --out", file=sys.stderr)

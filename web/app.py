@@ -560,6 +560,7 @@ def session_secret() -> bytes:
     except FileNotFoundError:
         pass
     data = secrets.token_hex(32).encode()
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "wb") as fh:
         fh.write(data)
     os.chmod(path, 0o600)
@@ -5793,13 +5794,14 @@ def profile_html(conn, code: str) -> str:
     return "".join(out)
 
 
-def _shaper_last(device_id: int) -> str:
+def _shaper_last(conn, device_id: int) -> str:
     """Последняя запись журнала шейпера по этой голове — для плашки на карточке.
 
-    Читаем хвост файла, а не всю историю: журнал растёт и ротируется.
+    Путь журнала можно задать в настройках; по умолчанию — в каталоге данных.
     """
+    path = st.effective(conn, "shaper.log_path") or config.data_file("olt_shaper.log")
     try:
-        with open("/var/log/olt_shaper.log", errors="replace") as f:
+        with open(path, errors="replace") as f:
             f.seek(0, 2)
             size = f.tell()
             f.seek(max(0, size - 200_000))
@@ -5989,7 +5991,7 @@ def device_html(conn, device_id: int, show_transit: bool = False, flt: str = "")
     # Шейпер: плашка только когда он включён (выключенный — это норма для 19 голов из 20,
     # и лишняя плашка читалась бы как «что-то не так»). Время — из журнала шейпера.
     if d["shaper"]:
-        last = _shaper_last(device_id)
+        last = _shaper_last(conn, device_id)
         when = last[:16] if len(last) >= 16 else ""
         chips.append(f'<span class="chip" title="{esc(last or "в журнале шейпера записей по этой голове нет")}">'
                      f'<span class="k">Скорость абонентов</span>ограничена по тарифу'

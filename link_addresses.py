@@ -24,7 +24,7 @@ import config  # noqa: E402
 config.load_env()
 import equip_core as core  # noqa: E402
 
-MAP_PATH = os.environ.get("EQUIP_ADDRESSES_MAP", "/etc/equip/addresses_147.json")
+MAP_PATH = config.env_value("EQUIP_ADDRESSES_MAP")[0]
 
 
 def norm(text: str | None) -> str:
@@ -35,6 +35,8 @@ def norm(text: str | None) -> str:
 
 
 def load_map() -> dict:
+    if not MAP_PATH:
+        raise SystemExit("не задан EQUIP_ADDRESSES_MAP в .env")
     with open(MAP_PATH, encoding="utf-8") as fh:
         return json.load(fh)
 
