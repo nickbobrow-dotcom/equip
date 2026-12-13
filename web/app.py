@@ -36,8 +36,12 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-sys.path.insert(0, "/var/www/equip")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+import config  # noqa: E402  (bootstrap-настройки и секреты из .env)
+config.load_env()
 import equip_core as core  # noqa: E402  (справочники профилей, расшифровка значений OID)
+import settings_schema as st  # noqa: E402  (реестр настроек и хранение)
 
 # Сборщики, которые запускает кнопка «опросить сейчас». Опрос идёт прямо в запросе кнопки —
 # очередь задач и отдельный воркер больше не нужны (решение владельца: «ничего, что с ожиданием»).
@@ -615,6 +619,8 @@ def _nav_of(path: str) -> tuple[str, list[tuple[str, str]]]:
         return "bras", []
     if path == "/service":
         return "service", []
+    if path == "/settings":
+        return "service", [("Обслуживание", "service")]
     if path == "/help":
         return "", []
     return "", []
@@ -2914,6 +2920,8 @@ def service_html(conn, note: str = "") -> str:
     out = []
     if note:
         out.append(f'<div class="card ok">{esc(note)}</div>')
+    out.append('<div class="row" style="margin:0 0 10px">'
+               '<a class="btn2" href="settings">Настройки</a></div>')
     out.append('<div class="infostrip">'
                f'<a class="item" href="monitor?unk=1"><span class="lab">Видно сейчас</span>'
                f'<span class="val">{seen_rows}</span></a>'
@@ -2945,6 +2953,72 @@ def service_html(conn, note: str = "") -> str:
     if old_rows:
         out.append(f'<div class="card bad">Старше срока сейчас: <b>{old_rows}</b> '
                    f'записей — уберутся при ближайшем опросе или по кнопке.</div>')
+    return "\n".join(out)
+
+
+def settings_html(conn, note: str = "") -> str:
+    """Страница настроек: реестр settings_schema, без ручной разметки полей."""
+    st.ensure_table(conn)
+    src_label = {"db": "задано", "default": "по умолчанию", "env": "из окружения",
+                 ".env": "из .env"}
+    out = ['<div class="phead"><div><div class="big">Настройки</div>'
+           '<div class="small">Интеграции, сбор и расписание</div></div>'
+           '<div class="row"><a class="btn2" href="service">Обслуживание</a></div></div>']
+    if note:
+        out.append(f'<div class="card ok">{esc(note)}</div>')
+    out.append('<div class="card"><div class="small">Секреты хранятся в '
+               f'<span class="mono">{esc(config.env_path())}</span> и в git не попадают. '
+               'Пустое поле пароля означает «не менять».</div></div>')
+    out.append('<form method="post" action="settings/save" class="frm">')
+    out.append('<div class="row" style="margin:0 0 4px"><button class="btn">Сохранить</button></div>')
+    for code, label, hint, items in st.grouped():
+        if not items:
+            continue
+        out.append(f'<h2>{esc(label)}</h2>')
+        out.append(f'<div class="card"><div class="small">{esc(hint)}</div>')
+        for spec in items:
+            val = st.effective(conn, spec.key)
+            src = src_label.get(st.source(conn, spec.key), "по умолчанию")
+            if spec.secret and src == "по умолчанию":
+                src = "не задан"
+            tip = f' title="{esc(spec.help)}"' if spec.help else ""
+            out.append(f'<div class="frow"><div class="fk"{tip}>{esc(spec.label)}</div>'
+                       '<div class="fv">')
+            if spec.readonly:
+                out.append(f'<span class="mono">{esc(val)}</span>'
+                           f' <span class="small">({src})</span>')
+            elif spec.kind == "bool":
+                checked = " checked" if val == "1" else ""
+                out.append(f'<label><input type="checkbox" name="s:{esc(spec.key)}" '
+                           f'value="1"{checked}> включено</label>')
+            elif spec.kind == "choice":
+                opts = "".join(f'<option value="{esc(x)}"'
+                               f'{" selected" if x == val else ""}>{esc(x)}</option>'
+                               for x in spec.choices)
+                out.append(f'<select name="s:{esc(spec.key)}">{opts}</select>')
+            elif spec.secret:
+                present = st.secret_present(spec.key)
+                out.append(f'<input type="password" name="secret:{esc(spec.key)}" '
+                           f'value="" autocomplete="new-password" '
+                           f'placeholder="{"задан — оставьте пустым" if present else "не задан"}">'
+                           f' <span class="small">({src})</span>')
+            else:
+                itype = "number" if spec.kind == "int" else "text"
+                extra = ""
+                if spec.kind == "int":
+                    if spec.min is not None:
+                        extra += f' min="{spec.min}"'
+                    if spec.max is not None:
+                        extra += f' max="{spec.max}"'
+                out.append(f'<input type="{itype}" name="s:{esc(spec.key)}" '
+                           f'value="{esc(val)}"{extra} autocomplete="off">'
+                           f' <span class="small">({src})</span>')
+            if spec.help and not spec.secret:
+                out.append(f'<div class="small">{esc(spec.help)}</div>')
+            out.append('</div></div>')
+        out.append('</div>')
+    out.append('<div class="row" style="margin:10px 0 20px">'
+               '<button class="btn">Сохранить</button></div></form>')
     return "\n".join(out)
 
 
@@ -7065,6 +7139,30 @@ class Handler(BaseHTTPRequestHandler):
                 self._redirect(f"device?id={did}")
                 return
 
+            if path == "/settings/save":
+                _errors = []
+                for _spec in st.SETTINGS:
+                    if _spec.readonly:
+                        continue
+                    if _spec.secret:
+                        _raw = field("secret:" + _spec.key)
+                        if not _raw:
+                            continue
+                    elif _spec.kind == "bool":
+                        _raw = "1" if field("s:" + _spec.key) == "1" else "0"
+                    else:
+                        if ("s:" + _spec.key) not in data:
+                            continue          # поле не пришло — не затираем значение
+                        _raw = field("s:" + _spec.key)
+                    _ok, _err = st.save(conn, _spec.key, _raw)
+                    if not _ok:
+                        _errors.append(f"{_spec.label}: {_err}")
+                if _errors:
+                    self._redirect("settings?err=" + urllib.parse.quote("; ".join(_errors)))
+                else:
+                    self._redirect("settings?ok=" + urllib.parse.quote("Настройки сохранены"))
+                return
+
             if path == "/service/save":
                 # Срок хранения изученных MAC — одна настройка на всю сеть (settings.mac_keep_days).
                 # Кнопка «убрать старше срока» удаляет записи истории сразу, не дожидаясь опроса.
@@ -7316,6 +7414,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/service":
                 _note = ((qs.get("ok") or [""])[0] or "").strip()
                 self._send(page("Обслуживание", service_html(conn, _note)))
+                return
+
+            if path == "/settings":
+                _note = ((qs.get("ok") or [""])[0] or "").strip()
+                _err = ((qs.get("err") or [""])[0] or "").strip()
+                if _err and not _note:
+                    _note = "Ошибка: " + _err
+                self._send(page("Настройки", settings_html(conn, _note)))
                 return
 
             if path == "/monitor":

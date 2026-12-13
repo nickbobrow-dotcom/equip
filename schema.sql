@@ -263,3 +263,9 @@ CREATE TABLE IF NOT EXISTS mac_history (
 CREATE INDEX IF NOT EXISTS mac_history_mac ON mac_history(mac);
 CREATE INDEX IF NOT EXISTS mac_history_dev ON mac_history(device_id, if_index);
 CREATE INDEX IF NOT EXISTS mac_history_last ON mac_history(last_seen);
+
+-- Настройки сервиса: runtime-значения, которые правятся в панели.
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);

@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Служебная утилита установки: настройки без захода в браузер.
+
+  equipctl settings list [--group billing]
+  equipctl settings get billing.bridge_url
+  equipctl settings set collect.concurrency 4
+  equipctl settings env
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sqlite3
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import config  # noqa: E402
+import settings_schema as st  # noqa: E402
+
+config.load_env()
+
+
+def db_path(arg: str | None) -> str:
+    return arg or os.environ.get("EQUIP_DB", "/var/lib/equip/equip.sqlite3")
+
+
+def connect(path: str) -> sqlite3.Connection:
+    conn = sqlite3.connect(path, timeout=30)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def cmd_list(conn: sqlite3.Connection, group: str) -> int:
+    for code, label, _hint, items in st.grouped():
+        if group and code != group:
+            continue
+        print(f"[{label}]")
+        for spec in items:
+            print(f"  {spec.key} = {st.masked(conn, spec.key)}")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="equipctl")
+    ap.add_argument("--db", help="путь к базе (по умолчанию EQUIP_DB)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("settings", help="настройки сервиса")
+    ss = s.add_subparsers(dest="action", required=True)
+    p_list = ss.add_parser("list", help="показать настройки")
+    p_list.add_argument("--group", default="", help="только одна группа")
+    p_get = ss.add_parser("get", help="показать одну настройку")
+    p_get.add_argument("key")
+    p_set = ss.add_parser("set", help="изменить настройку")
+    p_set.add_argument("key")
+    p_set.add_argument("value")
+    ss.add_parser("env", help="показать путь к .env")
+    args = ap.parse_args()
+
+    path = db_path(args.db)
+    if args.cmd == "settings" and args.action == "env":
+        print(config.env_path())
+        return 0
+    try:
+        conn = connect(path)
+        st.ensure_table(conn)
+    except sqlite3.Error as exc:
+        print(f"база недоступна: {path}: {exc}", file=sys.stderr)
+        return 1
+    try:
+        if args.action == "list":
+            return cmd_list(conn, args.group)
+        if args.action == "get":
+            if args.key not in st.BY_KEY:
+                print(f"неизвестная настройка: {args.key}", file=sys.stderr)
+                return 1
+            print(st.masked(conn, args.key))
+            return 0
+        if args.action == "set":
+            ok, err = st.save(conn, args.key, args.value)
+            if not ok:
+                print(f"не сохранено: {err}", file=sys.stderr)
+                return 1
+            print(f"{args.key} = {st.masked(conn, args.key)}")
+            return 0
+    finally:
+        conn.close()
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

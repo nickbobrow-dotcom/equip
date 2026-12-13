@@ -587,7 +587,8 @@ details.filt-addr > .row > label { min-width:160px; flex:1 1 160px; }
 .frow:last-child { border-bottom:0; }
 .fk { width:190px; flex:0 0 190px; color:var(--text); font-weight:600; font-size:13.5px; padding-top:8px; }
 .fv { flex:1 1 auto; min-width:0; }
-.fv input[type=text], .fv input:not([type]) { max-width:520px; width:100%; }
+.fv input[type=text], .fv input:not([type]), .fv input[type=password] { max-width:520px; width:100%; }
+.fv input[type=number] { max-width:160px; width:100%; }
 .fhint { color:var(--muted2); font-size:12px; margin-top:4px; }
 .req { color:var(--bad); }
 

@@ -32,7 +32,10 @@ import time
 import urllib.request
 
 sys.path.insert(0, "/var/www/equip")
+import config  # noqa: E402
+config.load_env()
 import equip_core as core  # noqa: E402
+import settings_schema as st  # noqa: E402  (глобальные настройки установки)
 
 BRIDGE = "http://bill.vn-tel.ru:81/felix.php?funct="
 SNAPSHOT = "/var/lib/equip/bill/accounts.json"
@@ -250,6 +253,10 @@ def main() -> int:
 
     core.init_db()
     conn = core.connect()
+    if st.effective(conn, "billing.enabled") != "1":
+        print("сбор из биллинга выключен в настройках (billing.enabled=0)")
+        conn.close()
+        return 0
     ts = core.now()
     t0 = time.time()
 
