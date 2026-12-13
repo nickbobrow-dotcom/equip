@@ -32,90 +32,28 @@ class Setting:
 
 
 GROUPS: tuple[tuple[str, str, str], ...] = (
-    ("billing", "Биллинг", "Felix 3: мостик, методы и расписание выгрузки"),
-    ("collect", "Сбор MAC и портов", "Коммутаторы, порты и история адресов"),
-    ("olt", "PON и шейпер", "OLT, терминалы и ограничение скорости"),
-    ("alive", "Мониторинг", "Проверка доступности устройств"),
-    ("bras", "BRAS и DHCP", "Аренды и option82"),
-    ("system", "Служебные пути", "Только для справки; меняются в .env"),
+    ("billing", "Биллинг", "Felix 3: адрес и таймаут мостика"),
+    ("collect", "Сбор MAC и портов", "Коммутаторы и история адресов"),
+    ("olt", "PON и шейпер", "Терминалы и ограничение скорости"),
 )
 
 SETTINGS: tuple[Setting, ...] = (
-    # --- биллинг
     Setting("billing.enabled", "Биллинг включён", "billing", "bool", "1",
-            "Выключить — сервис работает без синхронизации с Felix."),
+            "Выключить — сбор из биллинга не выполняется."),
     Setting("billing.bridge_url", "Адрес мостика", "billing", "text",
             "http://bill.vn-tel.ru:81/felix.php?funct=",
             "База адреса; метод добавляется к нему при запросе."),
-    Setting("billing.account_method", "Метод выгрузки абонентов", "billing", "text",
-            "bl_billing.account.get", "Полная выгрузка услуг и справочника."),
-    Setting("billing.service_method", "Метод услуг", "billing", "text",
-            "service_inet.service_provision.get", "Услуги и скорости для шейпера."),
     Setting("billing.timeout", "Таймаут запроса, секунд", "billing", "int", "180",
             "Сколько ждать ответ мостика.", min=5, max=600),
-    Setting("billing.snapshot_path", "Снимок выгрузки", "billing", "path",
-            "/var/lib/equip/bill/accounts.json", "Файл для поддержки и поиска."),
-    Setting("billing.sync_schedule", "Расписание синхронизации", "billing", "cron",
-            "*/30 * * * *", "Пять полей cron."),
-    Setting("billing.addresses_schedule", "Расписание справочника адресов", "billing", "cron",
-            "10 4 * * *", "Адреса меняются редко — раз в сутки."),
-    Setting("billing.login", "Логин Felix", "billing", "text", "",
-            "Для будущего прямого API; сейчас мостик без входа.", secret=True,
-            env_key="FELIX_LOGIN"),
-    Setting("billing.password", "Пароль Felix", "billing", "text", "",
-            "Хранится в .env, в базе и в HTML не показывается.", secret=True,
-            env_key="FELIX_PASSWORD"),
 
-    # --- сбор
-    Setting("collect.schedule", "Расписание сбора", "collect", "cron", "*/7 * * * *",
-            "Две половины запускаются по этому расписанию."),
-    Setting("collect.concurrency", "Потоков на процесс", "collect", "int", "4",
-            "Сколько устройств опрашивать одновременно.", min=1, max=32),
-    Setting("collect.portions", "Частей списка", "collect", "int", "2",
-            "На сколько процессов делить парк.", min=1, max=8),
     Setting("mac_keep_days", "Хранить историю MAC, дней", "collect", "int", "90",
             "Срок хранения изученных адресов; та же настройка на «Обслуживании».",
             min=1, max=3650),
-    Setting("mac_place_stale_days", "Сворачивать старые места, дней", "collect", "int", "14",
-            "Место, которого не видно дольше срока, оставляем последним.", min=1, max=3650),
 
-    # --- PON и шейпер
-    Setting("olt.schedule", "Расписание PON", "olt", "cron", "*/10 * * * *",
-            "Сбор ONU и MAC с голов."),
-    Setting("olt.concurrency", "Потоков на PON", "olt", "int", "4",
-            "Сколько OLT опрашивать одновременно.", min=1, max=16),
     Setting("shaper.enabled", "Шейпер включён", "olt", "bool", "1",
-            "Головы с галочкой «ограничивать скорость»."),
-    Setting("shaper.default_olt", "OLT по умолчанию", "olt", "int", "132",
-            "Для ручных прогонов без --olt.", min=1),
+            "Общий выключатель; головы с галочкой «ограничивать скорость»."),
     Setting("shaper.tftp_host", "Приёмник конфигов TFTP", "olt", "text", "91.233.47.133",
             "Куда голова выгружает saved-config."),
-    Setting("shaper.configs_path", "Каталог снятых конфигов", "olt", "path",
-            "/var/lib/equip/configs_backup", "Архив конфигов по датам."),
-    Setting("shaper.schedule", "Расписание сверки", "olt", "cron", "*/5 * * * *",
-            "Быстрая сверка плана с состоянием."),
-    Setting("shaper.check_schedule", "Глубокая сверка с головой", "olt", "cron",
-            "30 * * * *", "Часовая проверка сохранённого конфига."),
-
-    # --- живость
-    Setting("alive.schedule", "Расписание проверки", "alive", "cron", "*/2 * * * *",
-            "Проверка доступности всего парка."),
-    Setting("alive.concurrency", "Потоков проверки", "alive", "int", "64",
-            "Сколько адресов проверять одновременно.", min=1, max=256),
-    Setting("alive.ping_count", "Пакетов ping", "alive", "int", "3",
-            "Три посылки — чтобы не терять первый ответ.", min=1, max=10),
-
-    # --- BRAS/DHCP
-    Setting("bras.dhcp82_schedule", "Расписание option82", "bras", "cron", "*/5 * * * *",
-            "Сбор аренд DHCP с circuit-id."),
-
-    # --- служебные пути
-    Setting("paths.data_dir", "Каталог данных", "system", "path", "/var/lib/equip",
-            "База, история и снимки.", readonly=True),
-    Setting("paths.config_dir", "Каталог конфигурации", "system", "path", "/etc/equip",
-            "Ключ сессий и служебные файлы.", readonly=True),
-    Setting("paths.logs_dir", "Каталог логов", "system", "path", "/var/lib/equip",
-            "Журналы сборщиков и веба.", readonly=True),
 )
 
 BY_KEY = {s.key: s for s in SETTINGS}

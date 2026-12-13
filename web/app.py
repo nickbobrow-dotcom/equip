@@ -2962,13 +2962,10 @@ def settings_html(conn, note: str = "") -> str:
     src_label = {"db": "задано", "default": "по умолчанию", "env": "из окружения",
                  ".env": "из .env"}
     out = ['<div class="phead"><div><div class="big">Настройки</div>'
-           '<div class="small">Интеграции, сбор и расписание</div></div>'
+           '<div class="small">Интеграции и сбор</div></div>'
            '<div class="row"><a class="btn2" href="service">Обслуживание</a></div></div>']
     if note:
         out.append(f'<div class="card ok">{esc(note)}</div>')
-    out.append('<div class="card"><div class="small">Секреты хранятся в '
-               f'<span class="mono">{esc(config.env_path())}</span> и в git не попадают. '
-               'Пустое поле пароля означает «не менять».</div></div>')
     out.append('<form method="post" action="settings/save" class="frm">')
     out.append('<div class="row" style="margin:0 0 4px"><button class="btn">Сохранить</button></div>')
     for code, label, hint, items in st.grouped():

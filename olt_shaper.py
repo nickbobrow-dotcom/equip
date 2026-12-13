@@ -43,9 +43,12 @@ import time
 from datetime import datetime
 
 sys.path.insert(0, "/var/www/equip")
+import config  # noqa: E402
+config.load_env()
 import access  # noqa: E402
 import bill_pull  # noqa: E402
 import equip_core as core  # noqa: E402
+import settings_schema as st  # noqa: E402
 
 DB = "/var/lib/equip/equip.sqlite3"
 DEFAULT_OLT = 132            # голова Новосельцево (C-Data FD1608S); другая — через --olt
@@ -67,6 +70,18 @@ def log(text: str) -> None:
 
 
 THROTTLE_FILE = "/var/lib/equip/log_throttle.json"
+_SETTING_CACHE: dict[str, str] = {}
+
+
+def setting(key: str, default: str = "") -> str:
+    """Значение из реестра; одно чтение на процесс, чтобы не открывать базу в цикле."""
+    if key not in _SETTING_CACHE:
+        conn = core.connect()
+        try:
+            _SETTING_CACHE[key] = st.effective(conn, key) or default
+        finally:
+            conn.close()
+    return _SETTING_CACHE[key]
 
 
 def log_repeat(key: str, text: str, seconds: int = 3600) -> None:
@@ -193,7 +208,12 @@ def services(refresh: bool = False) -> list[tuple[str, str, str, str | None]]:
     global _SERVICES
     if _SERVICES is not None and not refresh:
         return _SERVICES
-    data = bill_pull.bridge("service_inet.service_provision.get", timeout=120)
+    try:
+        _timeout = int(setting("billing.timeout", "120") or 120)
+    except ValueError:
+        _timeout = 120
+    data = bill_pull.bridge("service_inet.service_provision.get", timeout=_timeout,
+                            base=setting("billing.bridge_url", bill_pull.BRIDGE))
     if data.get("errno") not in (0, "0", None):
         raise RuntimeError(f"биллинг вернул ошибку: errno={data.get('errno')}")
     out: list[tuple[str, str, str, str | None]] = []
@@ -613,11 +633,12 @@ def config_from_tftp(head: "Head", dev: int, wait: float = 60.0) -> str | None:
     """
     name = "cdata_" + str(head.row["ip"]).replace(".", "_")
     _, before = config_file_stamp(name)
+    _tftp = setting("shaper.tftp_host", TFTP_IP)
     if head.epon:                              # 12-я серия
-        head.cmd(f"backup configuration format txt tftp {TFTP_IP} {name}")
+        head.cmd(f"backup configuration format txt tftp {_tftp} {name}")
     else:                                      # 16-я: другая команда и обязательно из общего режима
         head.cmd("exit")                       # из (config-gpon-0/0) в (config), там backup и живёт
-        head.cmd(f"backup saved-config format txt tftp {TFTP_IP} {name}")
+        head.cmd(f"backup saved-config format txt tftp {_tftp} {name}")
     deadline = time.time() + wait
     while time.time() < deadline:
         path, stamp = config_file_stamp(name)
@@ -789,6 +810,7 @@ def apply_plan(plan: dict[int, int]) -> dict[int, int]:
         return {}
     if is_epon11(OLT_ID):
         import cdata_epon11                            # второй движок, подключается по требованию
+        cdata_epon11.TFTP_IP = setting("shaper.tftp_host", cdata_epon11.TFTP_IP)
         written = cdata_epon11.apply(OLT_ID, plan)
         if written:
             state_save(OLT_ID, written)                # состояние — как у 12/16-й серии
@@ -967,6 +989,10 @@ def check_head(dev: int) -> int:
     Голову не трогаем, пока расхождений нет: обычный прогон — это чтение состояния и уже
     полученный список услуг биллинга. Так смена тарифа доезжает за минуты, а не через сутки.
     """
+    if setting("shaper.enabled", "1") != "1":
+        return 0                              # общий выключатель шейпера
+    if setting("billing.enabled", "1") != "1":
+        return 0                              # без биллинга плана нет
     if not shaper_enabled(dev):
         return 0                              # голова выключена галочкой — тихо ничего не делаем
     plan = build_plan(quiet=True)
@@ -1038,6 +1064,12 @@ def main() -> int:
     dry = "--dry-run" in sys.argv
     if "--check" in sys.argv:                 # частая дешёвая проверка (для крона)
         return check_head(OLT_ID) if "--olt" in sys.argv else check_all()
+    if setting("shaper.enabled", "1") != "1":
+        log("шейпер выключен в настройках (shaper.enabled=0)")
+        return 0
+    if setting("billing.enabled", "1") != "1":
+        log("биллинг выключен в настройках (billing.enabled=0) — плана нет")
+        return 0
     log(f"--- запуск ({'план' if dry else 'применение'}) для головы {OLT_ID} ---")
     if not dry and not shaper_enabled(OLT_ID):
         log(f"шейпер у головы {OLT_ID} выключен (флаг в карточке оборудования) — ничего не меняю")

@@ -54,8 +54,9 @@ def plural(n: int, one: str, few: str, many: str) -> str:
     return many
 
 
-def bridge(funct: str, timeout: int = 180) -> dict:
-    with urllib.request.urlopen(BRIDGE + funct, timeout=timeout) as resp:
+def bridge(funct: str, timeout: int = 180, base: str | None = None) -> dict:
+    """Запрос к мостику Felix; база и таймаут приходят из настроек установки."""
+    with urllib.request.urlopen((base or BRIDGE) + funct, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8", "ignore"))
 
 
@@ -261,11 +262,16 @@ def main() -> int:
     t0 = time.time()
 
     print(f"═══ сбор из биллинга, {ts}")
-    services = bridge("service_inet.service_provision.get", timeout=120)
+    _base = st.effective(conn, "billing.bridge_url") or BRIDGE
+    try:
+        _timeout = int(st.effective(conn, "billing.timeout") or 180)
+    except ValueError:
+        _timeout = 180
+    services = bridge("service_inet.service_provision.get", timeout=_timeout, base=_base)
     if services.get("errno") not in (0, "0", None):
         print("биллинг вернул ошибку по услугам:", services.get("errno"), file=sys.stderr)
         return 1
-    acc_data = bridge("bl_billing.account.get")
+    acc_data = bridge("bl_billing.account.get", timeout=_timeout, base=_base)
     accounts = acc_data.get("account") or []
     if not accounts:
         print("полная выгрузка абонентов пуста — сбор прерван, база не тронута", file=sys.stderr)

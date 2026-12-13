@@ -19,6 +19,8 @@ import sys
 import time
 
 sys.path.insert(0, "/var/www/equip")
+import config  # noqa: E402
+config.load_env()
 import equip_core as core  # noqa: E402
 import alive  # noqa: E402  — слой живости: «в сети или нет» спрашиваем у него
 
