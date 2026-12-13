@@ -14,8 +14,9 @@ import threading
 import time
 from datetime import datetime
 
+ROOT = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("EQUIP_DB", "/var/lib/equip/equip.sqlite3")
-SCHEMA_PATH = os.environ.get("EQUIP_SCHEMA", "/var/www/equip/schema.sql")
+SCHEMA_PATH = os.environ.get("EQUIP_SCHEMA", os.path.join(ROOT, "schema.sql"))
 
 # ------------------------------------------------------------------ база
 
