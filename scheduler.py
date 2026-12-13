@@ -11,6 +11,8 @@ import os
 import shlex
 from dataclasses import dataclass
 
+import modules.registry as modreg
+
 
 @dataclass(frozen=True)
 class Job:
@@ -22,6 +24,7 @@ class Job:
     calendar: str
     lock: str
     log: str
+    wait: int = 0
 
 
 JOBS: tuple[Job, ...] = (
@@ -40,14 +43,20 @@ JOBS: tuple[Job, ...] = (
     Job("alive", "Проверка доступности", "alive.py", "--all",
         "*/2 * * * *", "*-*-* *:0/2:00", "alive.lock", "alive.log"),
     Job("shaper-check", "Сверка шейпера", "olt_shaper.py", "--check",
-        "*/5 * * * *", "*-*-* *:0/5:00", "shaper.lock", "shaper.log"),
+        "*/5 * * * *", "*-*-* *:0/5:00", "shaper.lock", "/var/log/olt_shaper.log"),
     Job("shaper-hourly", "Сверка головы", "olt_shaper_check.py", "--fix",
-        "30 * * * *", "*-*-* *:30:00", "shaper.lock", "shaper_check.log"),
+        "30 * * * *", "*-*-* *:30:00", "shaper.lock", "/var/log/olt_shaper_check.log", 900),
     Job("shaper-daily", "Глубокая сверка головы", "olt_shaper_check.py", "--fix",
-        "40 4 * * *", "*-*-* 04:40:00", "shaper.lock", "shaper_check.log"),
+        "40 4 * * *", "*-*-* 04:40:00", "shaper.lock", "/var/log/olt_shaper_check.log", 900),
     Job("dhcp82", "Аренды option82", "dhcp82.py", "",
         "*/5 * * * *", "*-*-* *:0/5:00", "dhcp82.lock", "dhcp82.log"),
 )
+
+
+def all_jobs() -> tuple[Job, ...]:
+    """Штатные задачи плюс задачи зарегистрированных модулей."""
+    extra = tuple(job for module in modreg.all_modules() for job in module.jobs)
+    return JOBS + extra
 
 
 def _q(value: str) -> str:
@@ -69,12 +78,13 @@ def render_cron(root: str, python: str, data: str, prefix: str = "") -> str:
         f"(cd {_q(root)} && setsid {env}{web} >> {_q(data + '/web.log')} 2>&1 &)",
         "",
     ]
-    for job in JOBS:
+    for job in all_jobs():
         cmd = f"{_q(python)} {_q(os.path.join(root, job.script))} {job.args}".rstrip()
         lock = os.path.join(data, job.lock)
-        log = os.path.join(data, job.log)
+        log = job.log if os.path.isabs(job.log) else os.path.join(data, job.log)
+        flock = f"flock -w {job.wait}" if job.wait else "flock -n"
         lines.append(f"# {job.title}")
-        lines.append(f"{job.cron} root flock -n {_q(lock)} {cmd} >> {_q(log)} 2>&1")
+        lines.append(f"{job.cron} root {flock} {_q(lock)} {cmd} >> {_q(log)} 2>&1")
     return "\n".join(lines) + "\n"
 
 
@@ -109,7 +119,7 @@ WantedBy=multi-user.target
 '''
     write("equip-web.service", web)
 
-    for job in JOBS:
+    for job in all_jobs():
         unit = f"equip-{job.key}"
         service = f'''[Unit]
 Description=equip: {job.title}
@@ -120,7 +130,7 @@ Wants=network-online.target
 Type=oneshot
 WorkingDirectory={root}
 EnvironmentFile=-{env_file}
-ExecStart=/usr/bin/flock -n {os.path.join(data, job.lock)} {python} {os.path.join(root, job.script)} {job.args}
+ExecStart=/usr/bin/flock {'-w ' + str(job.wait) if job.wait else '-n'} {os.path.join(data, job.lock)} {python} {os.path.join(root, job.script)} {job.args}
 Nice=10
 '''
         timer = f'''[Unit]

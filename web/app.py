@@ -42,6 +42,7 @@ import config  # noqa: E402  (bootstrap-настройки и секреты и�
 config.load_env()
 import equip_core as core  # noqa: E402  (справочники профилей, расшифровка значений OID)
 import settings_schema as st  # noqa: E402  (реестр настроек и хранение)
+import modules.registry as modreg  # noqa: E402  (реестр дополнительных модулей)
 
 # Сборщики, которые запускает кнопка «опросить сейчас». Опрос идёт прямо в запросе кнопки —
 # очередь задач и отдельный воркер больше не нужны (решение владельца: «ничего, что с ожиданием»).
@@ -619,8 +620,8 @@ def _nav_of(path: str) -> tuple[str, list[tuple[str, str]]]:
         return "bras", []
     if path == "/service":
         return "service", []
-    if path == "/settings":
-        return "service", [("Обслуживание", "service")]
+    if path in ("/settings", "/modules") or path.startswith("/module/"):
+        return "service", [("Обслуживание", "service"), ("Настройки", "settings")]
     if path == "/help":
         return "", []
     return "", []
@@ -2956,6 +2957,29 @@ def service_html(conn, note: str = "") -> str:
     return "\n".join(out)
 
 
+def modules_html(conn) -> str:
+    """Список зарегистрированных дополнительных модулей."""
+    items = modreg.all_modules()
+    out = ['<div class="phead"><div><div class="big">Модули</div>'
+           '<div class="small">Дополнительные функции сервиса</div></div>'
+           '<div class="row"><a class="btn2" href="settings">Настройки</a></div></div>']
+    if not items:
+        out.append('<div class="card small">Дополнительных модулей нет. '
+                   'Телефония и другие функции подключаются отдельными модулями.</div>')
+    for m in items:
+        out.append(f'<div class="card"><div class="big"><a href="module/{esc(m.code)}">'
+                   f'{esc(m.title)}</a></div>'
+                   f'<div class="small">{esc(m.description)}</div></div>')
+    return "\n".join(out)
+
+
+def module_html(conn, code: str) -> str | None:
+    m = modreg.get(code)
+    if m is None:
+        return None
+    return m.render(conn)
+
+
 def settings_html(conn, note: str = "") -> str:
     """Страница настроек: реестр settings_schema, без ручной разметки полей."""
     st.ensure_table(conn)
@@ -2963,7 +2987,8 @@ def settings_html(conn, note: str = "") -> str:
                  ".env": "из .env"}
     out = ['<div class="phead"><div><div class="big">Настройки</div>'
            '<div class="small">Интеграции и сбор</div></div>'
-           '<div class="row"><a class="btn2" href="service">Обслуживание</a></div></div>']
+           '<div class="row"><a class="btn2" href="modules">Модули</a> '
+           '<a class="btn2" href="service">Обслуживание</a></div></div>']
     if note:
         out.append(f'<div class="card ok">{esc(note)}</div>')
     out.append('<form method="post" action="settings/save" class="frm">')
@@ -7410,6 +7435,20 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/service":
                 _note = ((qs.get("ok") or [""])[0] or "").strip()
                 self._send(page("Обслуживание", service_html(conn, _note)))
+                return
+
+            if path == "/modules":
+                self._send(page("Модули", modules_html(conn)))
+                return
+
+            if path.startswith("/module/"):
+                _code = path[len("/module/"):].strip("/")
+                _body = module_html(conn, _code)
+                if _body is None:
+                    self._send(page("Не найдено", '<div class="card bad">Модуль не найден</div>'), 404)
+                else:
+                    _m = modreg.get(_code)
+                    self._send(page(_m.title if _m else "Модуль", _body))
                 return
 
             if path == "/settings":

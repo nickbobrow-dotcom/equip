@@ -17,3 +17,5 @@
 `settings_schema.py`, секреты — в `.env` (шаблон `.env.example`), CLI — `equipctl`.
 Переносимая установка: `deploy/install.sh` (systemd или cron), обновление —
 `deploy/update.sh` до тега; подробности в `docs/INSTALL.md` и `docs/UPDATE.md`.
+Новые функции подключаются модулями: контракт `modules/base.py`, обзор —
+`docs/ARCHITECTURE.md`.
