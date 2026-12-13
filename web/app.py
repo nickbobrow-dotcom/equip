@@ -29,9 +29,11 @@ import os
 import re
 import secrets
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -3042,6 +3044,9 @@ def _bootstrap_values() -> dict[str, str]:
         "EQUIP_SCHEMA": config.env_value("EQUIP_SCHEMA")[0] or config.project_file("schema.sql"),
         "EQUIP_SESSION_KEY": config.session_key(),
         "EQUIP_ADDRESSES_MAP": config.env_value("EQUIP_ADDRESSES_MAP")[0],
+        "EQUIP_HOST": config.env_value("EQUIP_HOST")[0] or "127.0.0.1",
+        "EQUIP_PORT": config.env_value("EQUIP_PORT")[0] or "9200",
+        "EQUIP_PREFIX": (config.env_value("EQUIP_PREFIX")[0] or "").rstrip("/"),
     }
 
 
@@ -3063,6 +3068,9 @@ def bootstrap_html(note: str = "", bad: bool = False) -> str:
         ("EQUIP_SCHEMA", "Схема", "schema.sql для миграций."),
         ("EQUIP_SESSION_KEY", "Ключ сессии", "Файл подписи входа в панель."),
         ("EQUIP_ADDRESSES_MAP", "Карта адресов", "Необязательная старая выгрузка."),
+        ("EQUIP_HOST", "Адрес", "IP прослушивания: 127.0.0.1 или 0.0.0.0."),
+        ("EQUIP_PORT", "Порт", "Порт панели; должен быть свободен."),
+        ("EQUIP_PREFIX", "Префикс", "Пусто или /equip; должен совпадать с nginx."),
     ]
     values = _bootstrap_values()
     for key, label, help_text in fields:
@@ -3070,18 +3078,80 @@ def bootstrap_html(note: str = "", bad: bool = False) -> str:
                    f'<div class="fv"><input type="text" name="b:{key}" '
                    f'value="{esc(values.get(key, ""))}" autocomplete="off">'
                    f'<div class="small">{esc(help_text)}</div></div></div>')
-    out.append('</div><div class="row" style="margin:10px 0 20px">'
+    out.append('</div><div class="small">Смена адреса, порта или префикса меняет точку входа: '
+               'nginx должен указывать на новый порт и префикс.</div>'
+               '<div class="row" style="margin:10px 0 20px">'
                '<button class="btn">Сохранить и перезапустить</button></div></form>')
     return "\n".join(out)
+
+
+def _check_listen(host: str, port: int) -> str:
+    """Проверяет, что новый адрес можно занять; текущий порт не трогаем."""
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        family, socktype, proto, _, sockaddr = infos[0]
+        probe = socket.socket(family, socktype, proto)
+        try:
+            probe.bind(sockaddr)
+        finally:
+            probe.close()
+    except OSError as exc:
+        return f"Адрес {host}:{port} недоступен: {exc}"
+    return ""
+
+
+def _refresh_cron() -> str:
+    """Перерисовывает /etc/cron.d/equip под новый адрес; systemd обновляется установщиком."""
+    cron = "/etc/cron.d/equip"
+    if not os.path.isfile(cron):
+        return ""
+    try:
+        import scheduler  # noqa: PLC0415
+        host = config.env_value("EQUIP_HOST")[0] or "127.0.0.1"
+        health_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+        port = int(config.env_value("EQUIP_PORT")[0] or "9200")
+        prefix = config.env_value("EQUIP_PREFIX")[0]
+        text = scheduler.render_cron(config.project_dir(), sys.executable, config.data_dir(),
+                                     prefix, health_host, port, config.log_dir())
+        with open(cron, encoding="utf-8") as fh:
+            old = fh.read()
+        if old == text:
+            return ""
+        backup = config.data_file("cron.equip.bak")
+        os.makedirs(os.path.dirname(backup), exist_ok=True)
+        with open(backup, "w", encoding="utf-8") as fh:
+            fh.write(old)
+        os.chmod(backup, 0o600)
+        fd, tmp = tempfile.mkstemp(prefix=".equip-cron-", dir=os.path.dirname(cron), text=True)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, cron)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        return ""
+    except (OSError, ValueError, ImportError) as exc:
+        return f"расписание: {exc}"
 
 
 def _bootstrap_save(values: dict[str, str]) -> str:
     """Проверяет и применяет bootstrap-пути; возвращает текст ошибки или пустоту."""
     keys = ("EQUIP_DB", "EQUIP_DATA", "EQUIP_LOG_DIR", "EQUIP_SCHEMA",
-            "EQUIP_SESSION_KEY", "EQUIP_ADDRESSES_MAP")
+            "EQUIP_SESSION_KEY", "EQUIP_ADDRESSES_MAP", "EQUIP_HOST",
+            "EQUIP_PORT", "EQUIP_PREFIX")
     clean: dict[str, str] = {}
     for key in keys:
         raw = (values.get(key) or "").strip()
+        if key in ("EQUIP_HOST", "EQUIP_PORT", "EQUIP_PREFIX"):
+            clean[key] = raw if key in values else config.env_value(key)[0]
+            continue
         if raw:
             if not os.path.isabs(raw):
                 return f"{key}: нужен абсолютный путь"
@@ -3090,6 +3160,35 @@ def _bootstrap_save(values: dict[str, str]) -> str:
             return f"{key}: путь не задан"
         else:
             clean[key] = ""
+    host = clean.get("EQUIP_HOST") or "127.0.0.1"
+    if not re.fullmatch(r"[A-Za-z0-9._:%-]+", host):
+        return "EQUIP_HOST: недопустимый адрес"
+    try:
+        port = int(clean.get("EQUIP_PORT") or "9200")
+    except ValueError:
+        return "EQUIP_PORT: нужен номер порта"
+    if not 1 <= port <= 65535:
+        return "EQUIP_PORT: порт вне диапазона 1..65535"
+    prefix = (clean.get("EQUIP_PREFIX") or "").strip().rstrip("/")
+    if prefix == "/":
+        prefix = ""
+    if prefix and (not prefix.startswith("/") or ".." in prefix or "//" in prefix
+                   or not re.fullmatch(r"/[A-Za-z0-9._~/-]*", prefix)):
+        return "EQUIP_PREFIX: нужен путь вида /equip или пусто"
+    clean["EQUIP_HOST"], clean["EQUIP_PORT"], clean["EQUIP_PREFIX"] = host, str(port), prefix
+    try:
+        socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        return f"EQUIP_HOST: {exc}"
+    old_host = config.env_value("EQUIP_HOST")[0] or "127.0.0.1"
+    try:
+        old_port = int(config.env_value("EQUIP_PORT")[0] or "9200")
+    except ValueError:
+        old_port = 0
+    if (old_host, old_port) != (host, port) and old_port != port:
+        err = _check_listen(host, port)
+        if err:
+            return err
     schema = clean["EQUIP_SCHEMA"]
     if not os.path.isfile(schema):
         return f"Схема не найдена: {schema}"
@@ -3117,10 +3216,18 @@ def _bootstrap_save(values: dict[str, str]) -> str:
                 os.chmod(new_key, 0o600)
         except OSError as exc:
             return f"EQUIP_SESSION_KEY: {exc}"
+    old_values = {key: config.env_value(key)[0] for key in keys}
     try:
         config.update_env(clean)
     except OSError as exc:
         return f".env: {exc}"
+    err = _refresh_cron()
+    if err:
+        try:
+            config.update_env(old_values)
+        except OSError:
+            pass
+        return err
     return ""
 
 
@@ -7252,7 +7359,8 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == "/bootstrap/save":
                 _keys = ("EQUIP_DB", "EQUIP_DATA", "EQUIP_LOG_DIR", "EQUIP_SCHEMA",
-                         "EQUIP_SESSION_KEY", "EQUIP_ADDRESSES_MAP")
+                         "EQUIP_SESSION_KEY", "EQUIP_ADDRESSES_MAP", "EQUIP_HOST",
+                         "EQUIP_PORT", "EQUIP_PREFIX")
                 _values = {k: field("b:" + k) for k in _keys}
                 _err = _bootstrap_save(_values)
                 if _err:
