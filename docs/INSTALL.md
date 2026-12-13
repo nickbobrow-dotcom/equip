@@ -4,10 +4,13 @@
 
 ```bash
 sudo mkdir -p /var/www
-sudo git clone git@github.com:OWNER/equip.git /var/www/equip
+sudo git clone git@github.com:nickbobrow-dotcom/equip.git /var/www/equip
 cd /var/www/equip
 sudo ./deploy/install.sh --systemd
 ```
+
+Репозиторий приватный: на новом сервере нужен SSH-ключ с доступом к
+`nickbobrow-dotcom/equip` (deploy key или ключ пользователя GitHub).
 
 Установщик:
 
