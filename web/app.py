@@ -5933,9 +5933,9 @@ def profile_html(conn, code: str) -> str:
 def _shaper_last(conn, device_id: int) -> str:
     """Последняя запись журнала шейпера по этой голове — для плашки на карточке.
 
-    Путь журнала можно задать в настройках; по умолчанию — в каталоге данных.
+    Путь журнала можно задать в настройках; по умолчанию — в каталоге журналов.
     """
-    path = st.effective(conn, "shaper.log_path") or config.data_file("olt_shaper.log")
+    path = st.effective(conn, "shaper.log_path") or os.path.join(config.log_dir(), "olt_shaper.log")
     try:
         with open(path, errors="replace") as f:
             f.seek(0, 2)
