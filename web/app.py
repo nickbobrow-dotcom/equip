@@ -4261,6 +4261,13 @@ def onu_rows(conn, device_id: int, flt: str = "", limit: int = 0):
             if flt.lower() not in hay.lower():
                 continue
         out.append(rec)
+    # Время последнего наблюдения клиента, а не терминала: у абонента бывает несколько MAC,
+    # берём самый свежий. Один запрос на все ONU, чтобы карточка крупной OLT не тормозила.
+    client_macs = {str(o["mac"]).upper() for rec in out for o in rec["subs"] if o["mac"]}
+    client_seen = core.mac_last_seen(conn, list(client_macs))
+    for rec in out:
+        seen_times = [client_seen.get(str(o["mac"]).upper()) or "" for o in rec["subs"] if o["mac"]]
+        rec["client_last_seen"] = max(seen_times) if seen_times else ""
     return (out[:limit] if limit else out), len(out)
 
 
@@ -6566,7 +6573,7 @@ def device_html(conn, device_id: int, show_transit: bool = False, flt: str = "")
                            f'эта модель отдаёт только служебный индекс, а таблица портов ONU у неё '
                            f'не читается. Порт и номер берём с OLT, когда она их отдаёт.</div>')
             # Владелец: строка должна читаться целиком, без прокрутки вбок —
-            # порт, ONU, S/N, состояние, RX, абонент, адрес, видели.
+            # порт, ONU, S/N, состояние, RX, абонент, адрес, онлайн клиента.
             # «Причину отключения» убрали: она дублировала состояние (у ZTE причина — это и есть
             # состояние, у остальных расшифровка уже в «Состоянии»), а TX не нужен — уровень
             # передачи у терминала всегда в норме и вопросов у поддержки не вызывает.
@@ -6577,28 +6584,20 @@ def device_html(conn, device_id: int, show_transit: bool = False, flt: str = "")
             # (абонент, камеры, устройства сети), второй — номер договора с именем.
             out.append("<table id='onutable'><tr><th>Порт</th><th>ONU</th>"
                        "<th title='серийник терминала, а если OLT его не отдала — MAC терминала'>S/N</th>"
-                       "<th title='состояние ONU по данным OLT; не означает, что устройство абонента сейчас в сети'>Терминал</th>"
-                       "<th title='когда терминал видели в сети; у выключенного — когда пропал'>Видели</th>"
+                       "<th title='состояние ONU по данным OLT; под выключенным — время последнего отключения'>Терминал</th>"
+                       "<th title='когда последний раз видели MAC клиента за терминалом'>Онлайн</th>"
                        "<th title='оптический уровень приёма с OLT, дБм'>RX</th>"
                        "<th title='номер договора и имя клиента, у устройства — название'>"
                        "Имя</th><th>Адрес</th></tr>")
             for o in onus:
                 _up = core.onu_status_ok(o["status"], olt_code or profile_code)
-                # «Последнее отключение» отдельным столбцом: в списке его не было, а вопрос
-                # «давно упал?» — первый после жалобы, причём и у работающего терминала тоже
-                # (перезагружался ночью?). Причина — в подсказке: отдельным столбцом владелец
-                # её не принял (дублирует состояние).
-                # Одно время на столбец: сначала то, что важнее для разбора — когда упал
-                # (если падал), иначе когда видели в сети. Оба времени и причина — в подсказке.
-                # У работающего терминала «видели» совпадает с временем опроса и ничего
-                # не добавляет. Причина нужна только когда связи нет.
-                if not _up:
-                    _why = (o["last_down"] or "").strip()
-                    _when = fmt_dt(o["last_down_at"]) if o["last_down_at"] else "—"
-                    link_cell = f"<td class='small seen' title='{esc(_why)}'>{esc(_when)}</td>"
+                # «Онлайн» относится к MAC абонента, а не к терминалу: у работающего
+                # терминала время опроса ничего не говорило.
+                _client_when = o.get("client_last_seen") or ""
+                if _client_when:
+                    link_cell = f"<td class='small'>{seen_cell(_client_when, note='MAC клиента')}</td>"
                 else:
-                    _when = fmt_dt(o["last_seen"]) if o["last_seen"] else "сейчас"
-                    link_cell = f"<td class='small seen'>{esc(_when)}</td>"
+                    link_cell = "<td class='small'>—</td>"
                 # Состояние терминала: коды у каждого вендора свои, расшифровка — в core.
                 if o["status"] is None:
                     st = "—"
@@ -6606,6 +6605,15 @@ def device_html(conn, device_id: int, show_transit: bool = False, flt: str = "")
                     _label = core.onu_status_text(o["status"], olt_code or profile_code)
                     _cls = "ok" if core.onu_status_ok(o["status"], olt_code or profile_code) else "bad"
                     st = f'<span class="{_cls}">{esc(_label)}</span>'
+                if not _up:
+                    # Время последнего отключения терминала — под состоянием, а не в
+                    # отдельном столбце; если OLT его не отдала, не подставляем время опроса.
+                    _why = (o["last_down"] or "").strip()
+                    _down_when = fmt_dt(o["last_down_at"]) if o["last_down_at"] else ""
+                    if _why:
+                        st = f'<span title="{esc(_why)}">{st}</span>'
+                    if _down_when:
+                        st += f"<div class='small'>{esc(_down_when)}</div>"
                 # «Объект» и «Имя» — построчно друг напротив друга: у каждого устройства своя
                 # строка с типом и своя с названием. Сводную строку «абонент, камера ×4»
                 # владелец не принял: непонятно, что к чему относится, — тип должен стоять
