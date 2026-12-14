@@ -4265,9 +4265,12 @@ def onu_rows(conn, device_id: int, flt: str = "", limit: int = 0):
     # берём самый свежий. Один запрос на все ONU, чтобы карточка крупной OLT не тормозила.
     client_macs = {str(o["mac"]).upper() for rec in out for o in rec["subs"] if o["mac"]}
     client_seen = core.mac_last_seen(conn, list(client_macs))
+    client_now = core.mac_seen_now(conn, list(client_macs))
     for rec in out:
         seen_times = [client_seen.get(str(o["mac"]).upper()) or "" for o in rec["subs"] if o["mac"]]
         rec["client_last_seen"] = max(seen_times) if seen_times else ""
+        rec["client_online"] = any(str(o["mac"]).upper() in client_now
+                                   for o in rec["subs"] if o["mac"])
     return (out[:limit] if limit else out), len(out)
 
 
@@ -6585,7 +6588,7 @@ def device_html(conn, device_id: int, show_transit: bool = False, flt: str = "")
             out.append("<table id='onutable'><tr><th>Порт</th><th>ONU</th>"
                        "<th title='серийник терминала, а если OLT его не отдала — MAC терминала'>S/N</th>"
                        "<th title='состояние ONU по данным OLT; под выключенным — время последнего отключения'>Терминал</th>"
-                       "<th title='когда последний раз видели MAC клиента за терминалом'>Онлайн</th>"
+                       "<th title='когда последний раз видели MAC клиента за терминалом; «на связи» — адрес есть в текущем снимке'>Онлайн</th>"
                        "<th title='оптический уровень приёма с OLT, дБм'>RX</th>"
                        "<th title='номер договора и имя клиента, у устройства — название'>"
                        "Имя</th><th>Адрес</th></tr>")
@@ -6594,7 +6597,10 @@ def device_html(conn, device_id: int, show_transit: bool = False, flt: str = "")
                 # «Онлайн» относится к MAC абонента, а не к терминалу: у работающего
                 # терминала время опроса ничего не говорило.
                 _client_when = o.get("client_last_seen") or ""
-                if _client_when:
+                if o.get("client_online"):
+                    link_cell = ("<td class='small'><span class='seen ok nowrap'>"
+                                 "на связи</span></td>")
+                elif _client_when:
                     link_cell = f"<td class='small'>{seen_cell(_client_when, note='MAC клиента')}</td>"
                 else:
                     link_cell = "<td class='small'>—</td>"
