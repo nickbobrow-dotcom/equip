@@ -2106,9 +2106,11 @@ def not_seen_html(value) -> str:
     словом и временем последнего наблюдения.
     """
     when = fmt_dt(value)
-    mark = ('<span class="bad" title="MAC абонента сейчас на порту не виден; время рядом — '
+    mark = ('<span class="bad" title="MAC абонента сейчас на порту не виден; время ниже — '
             'когда его видели в последний раз">MAC не виден</span>')
-    return mark + (f' <span class="small">{esc(when)}</span>' if when else "")
+    if not when:
+        return mark
+    return f'<div>{mark}</div><div class="small">{esc(when)}</div>'
 
 
 def seen_cell(value, note: str = "", fresh_reason: str = "") -> str:
@@ -6345,20 +6347,8 @@ def device_html(conn, device_id: int, show_transit: bool = False, flt: str = "")
             return (pon, dead, p["if_index"] or 0)
         shown_ports = sorted(shown_ports, key=_port_rank)
     _port_table = False
-    _vlan_common = ""
-    if not has_pon:
-        _vr = conn.execute("SELECT vlan, COUNT(*) n FROM mac_seen WHERE device_id=? "
-                           "AND COALESCE(vlan,0)<>0 GROUP BY vlan ORDER BY n DESC LIMIT 1",
-                           (device_id,)).fetchone()
-        _vn = conn.execute("SELECT COUNT(*) c FROM mac_seen WHERE device_id=?",
-                           (device_id,)).fetchone()["c"]
-        if _vr and _vn and _vr["n"] >= _vn * 0.5:
-            _vlan_common = _vlan_text(_vr["vlan"])
     if ports:
-        out.append(f'<h2>Порты ({len(shown_ports)}{"" if len(shown_ports) == len(ports) else f" из {len(ports)}"}) — кто подключён</h2>')
-        if _vlan_common:
-            out.append(f'<div class="small">VLAN {esc(_vlan_common)} — по умолчанию; '
-                       'в таблице — только отличия</div>')
+        out.append(f'<h2>Порты ({len(shown_ports)}{"" if len(shown_ports) == len(ports) else f" из {len(ports)}"})</h2>')
     if not has_pon:
         _port_reset = (f' <a class="btn2" href="device?id={device_id}">сбросить</a>' if flt else "")
         out.append(f'<form method="get" action="device" class="row" style="margin:0 0 10px">'
@@ -6371,7 +6361,9 @@ def device_html(conn, device_id: int, show_transit: bool = False, flt: str = "")
                    f'<a href="device?id={device_id}">показать все</a>.</div>')
     elif not has_pon:
         # «медь» и «абонент» стояли в каждой строке. Оптику и магистраль пишем под именем порта.
-        out.append("<table><tr><th>Порт</th><th>Состояние</th><th>Скорость</th>"
+        out.append("<table><tr><th>Порт</th><th>Состояние</th>"
+                   "<th title='ошибки приёма / передачи'>Ошибки</th>"
+                   "<th>Скорость</th>"
                    "<th title='VLAN, в которых видели адреса порта; 0 — трафик без метки'>VLAN</th>"
                    "<th title='MAC-адрес устройства за портом'>MAC</th>"
                    "<th title='номер договора и имя клиента, под именем — тип объекта'>Имя</th>"
@@ -6495,15 +6487,14 @@ def device_html(conn, device_id: int, show_transit: bool = False, flt: str = "")
             _vl = sorted(({_vlan_text(_m["vlan"]) for _m, _c in _devs}
                           | {_vlan_text(_h["vlan"]) for _h in _hist}) - {""})
             _vlan_cell = esc(", ".join(_vl)) if _vl else ""
-            if _vl == [_vlan_common]:
-                _vlan_cell = ""
             _span = max(1, len(_devs) + len(_hist))
             _spd = (esc(str(p["speed_mbps"]) + " Мбит/с")
                     if p["speed_mbps"] and p["oper_status"] == 1 else "")
-            _errs = (f"<div class='small bad'>ошибки {p['in_errors'] or 0} / {p['out_errors'] or 0}</div>"
-                     if (p["in_errors"] or p["out_errors"]) else "")
-            _lead = (f"<td class='mono' rowspan='{_span}' title='{esc(port_tip)}'>{port_cell}{_errs}</td>"
+            _errs = (f"<span class='bad'>{p['in_errors'] or 0} / {p['out_errors'] or 0}</span>"
+                     if (p["in_errors"] or p["out_errors"]) else "<span class='small'>—</span>")
+            _lead = (f"<td class='mono' rowspan='{_span}' title='{esc(port_tip)}'>{port_cell}</td>"
                      f"<td rowspan='{_span}'>{state}</td>"
+                     f"<td class='mono nowrap' rowspan='{_span}'>{_errs}</td>"
                      f"<td class='nowrap' rowspan='{_span}'>{_spd}</td>"
                      f"<td class='mono' rowspan='{_span}'>{_vlan_cell}</td>")
             if not _devs and not _hist:
