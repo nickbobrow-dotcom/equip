@@ -327,7 +327,14 @@ def by_ip(ip: str) -> dict | None:
 
 
 def main() -> int:
-    stats = collect(verbose=True)
+    try:
+        stats = collect(verbose=True)
+    except bras.RosError as exc:
+        if "BRAS не заведён" in str(exc):
+            print("BRAS не заведён — нечего собирать")
+            return 0
+        print(f"ошибка BRAS: {exc}")
+        return 1
     print("итого:", stats)
     return 0
 

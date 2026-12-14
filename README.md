@@ -10,8 +10,7 @@
 - `schema.sql` — схема базы; миграции лежат отдельными `migrate_*.py`.
 
 База и секреты в репозиторий не входят: `.env`, `*.sqlite3`, логи и резервные копии
-исключены через `.gitignore`. Рабочая копия на сервере — `/var/www/equip`, база —
-`/var/lib/equip/equip.sqlite3`, настройки — `/etc/equip`.
+исключены через `.gitignore`. На боевом сервере рабочая копия — `/var/www/equip`, база — `/var/lib/equip/equip.sqlite3`, настройки — `/etc/equip` (эти пути заданы в боевом `.env` и переопределяются `EQUIP_DATA`/`EQUIP_CONFIG`). Установщик на чистом сервере по умолчанию создаёт `data/` и `config/` рядом с проектом; для боевых путей задайте `EQUIP_DATA` и `EQUIP_CONFIG` при установке.
 
 Настройки установки — `/settings` (вход через «Обслуживание»): реестр в
 `settings_schema.py`, секреты — в `.env` (шаблон `.env.example`), CLI — `equipctl`.

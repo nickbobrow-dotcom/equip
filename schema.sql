@@ -32,6 +32,19 @@ CREATE TABLE IF NOT EXISTS devices (
     last_ok       TEXT,
     last_try      TEXT,
     last_error    TEXT,
+    note          TEXT,
+    uptime        INTEGER,
+    sensor        TEXT,                    -- способ проверки живости: ping | snmp
+    access_login  TEXT,                    -- доступ к CLI/telnet (пароль — в access_password)
+    access_proto  TEXT,
+    access_secret TEXT,
+    access_ok     INTEGER,
+    access_checked_at TEXT,
+    access_note   TEXT,
+    access_password TEXT,
+    name_key      TEXT,                    -- нормализованное имя для поиска
+    shaper        INTEGER NOT NULL DEFAULT 0, -- 1 — применять шейпер скорости на OLT
+    onu_uplink    TEXT,                    -- терминалы-магистрали: «5:41,6:1»
     created_at    TEXT DEFAULT (datetime('now')),
     updated_at    TEXT DEFAULT (datetime('now'))
 );
@@ -71,6 +84,9 @@ CREATE TABLE IF NOT EXISTS ports (
     optic         TEXT,                    -- что за модуль, если вендор отдаёт модель
     optic_at      TEXT,                    -- когда оптику порта читали в последний раз
     if_type INTEGER,       -- ifType: физический порт или служебный интерфейс (bridge/vlan/loopback)
+    in_errors     INTEGER,                 -- ifInErrors по последнему опросу
+    out_errors    INTEGER,                 -- ifOutErrors по последнему опросу
+    last_change   INTEGER,                 -- ifLastChange (сырой тик SNMP)
     fdb_macs      INTEGER,                 -- сколько MAC видно на порту по последнему опросу (на аплинках адреса не храним, только число)
     usage         TEXT DEFAULT 'unknown',  -- abonent | uplink | service | pon | pruned | broken | unknown
     note          TEXT,
@@ -138,11 +154,17 @@ CREATE TABLE IF NOT EXISTS subscribers (
     emails        TEXT,
     status        TEXT,
     tariff        TEXT,
-    synced_at     TEXT
+    synced_at     TEXT,
+    phone_digits  TEXT,                    -- цифры телефона для поиска
+    name_key      TEXT,                    -- нормализованное ФИО
+    address_key   TEXT                     -- нормализованный адрес
 );
 CREATE INDEX IF NOT EXISTS idx_subscribers_ls ON subscribers(ls);
 CREATE INDEX IF NOT EXISTS idx_subscribers_name ON subscribers(name);
 CREATE INDEX IF NOT EXISTS idx_subscribers_phone ON subscribers(phone);
+CREATE INDEX IF NOT EXISTS idx_sub_phone_digits ON subscribers(phone_digits);
+CREATE INDEX IF NOT EXISTS idx_sub_name_key ON subscribers(name_key);
+CREATE INDEX IF NOT EXISTS idx_sub_address_key ON subscribers(address_key);
 
 -- Слой живости (alive.py): «в сети объект или нет», отдельно от сбора данных.
 -- Заполняется проходом alive.py по крону; сборщики берут ответ отсюда, а не пингуют сами.
@@ -189,12 +211,15 @@ CREATE TABLE IF NOT EXISTS onus (
     rx_power      REAL,                    -- оптическая мощность приёма, дБм
     tx_power      REAL,                    -- оптическая мощность передачи, дБм
     firmware      TEXT,                     -- версия прошивки ONU (из SNMP)
-  onu_note      TEXT,                    -- свободный комментарий (имя ONU, прошивка)
+    onu_note      TEXT,                    -- свободный комментарий (имя ONU, прошивка)
+    serial_key    TEXT,                    -- нормализованный серийник для поиска
+    onu_mac_key   TEXT,                    -- нормализованный MAC ONU для поиска
     first_seen    TEXT,
     last_seen     TEXT,
     PRIMARY KEY (device_id, onu_index)
 );
 CREATE INDEX IF NOT EXISTS idx_onus_mac ON onus(onu_mac);
+CREATE INDEX IF NOT EXISTS idx_onus_serial_key ON onus(serial_key);
 
 -- Справочник адресов — из нового биллинга (единственный источник правды по адресам).
 -- Запись = адрес с учётом квартиры/помещения; дом — это building_id.
@@ -268,4 +293,62 @@ CREATE INDEX IF NOT EXISTS mac_history_last ON mac_history(last_seen);
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT
+);
+
+-- Справочник наших устройств (камеры, регистраторы, коммутаторы и прочее).
+CREATE TABLE IF NOT EXISTS assets (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    ip         TEXT,
+    mac        TEXT,
+    kind       TEXT NOT NULL DEFAULT 'камера',
+    model      TEXT,
+    name       TEXT,
+    comment    TEXT,
+    source     TEXT,
+    nasp       TEXT,
+    street     TEXT,
+    house      TEXT,
+    place      TEXT,
+    addr_source TEXT,
+    sensor     TEXT,
+    ping_ok    INTEGER,
+    ping_at    TEXT,
+    name_key   TEXT,
+    mac_key    TEXT,
+    created_at TEXT,
+    updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_assets_ip  ON assets(ip);
+CREATE INDEX IF NOT EXISTS idx_assets_mac ON assets(UPPER(mac));
+CREATE INDEX IF NOT EXISTS idx_assets_addr ON assets(nasp, street, house);
+CREATE INDEX IF NOT EXISTS idx_assets_mac_key ON assets(mac_key);
+
+-- Аренды DHCP с option82 и привязка к ONU (заполняет dhcp82.py).
+CREATE TABLE IF NOT EXISTS lease82 (
+    mac        TEXT PRIMARY KEY,
+    ip         TEXT,
+    device_id  INTEGER,
+    onu_index  INTEGER,
+    serial     TEXT,
+    onuid      INTEGER,
+    vlan       INTEGER,
+    cid        TEXT,
+    hostname   TEXT,
+    seen_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS lease82_dev ON lease82(device_id, onu_index);
+
+CREATE TABLE IF NOT EXISTS opt82_heads (
+    rid       TEXT PRIMARY KEY,
+    device_id INTEGER,
+    seen_at   TEXT
+);
+
+-- Что уже применено шейпером на головах (olt_shaper.py).
+CREATE TABLE IF NOT EXISTS shaper_state (
+    device_id  INTEGER NOT NULL,
+    onu_index  INTEGER NOT NULL,
+    profile_id INTEGER NOT NULL,
+    applied_at TEXT,
+    PRIMARY KEY (device_id, onu_index)
 );

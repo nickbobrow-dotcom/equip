@@ -413,7 +413,7 @@ async def main_async(args) -> int:
     conn.close()
     if not devices:
         print("OLT не найдены")
-        return 1
+        return 0
     print(f"OLT к опросу: {len(devices)}")
     sem = asyncio.Semaphore(args.concurrency)
     lock = asyncio.Lock()

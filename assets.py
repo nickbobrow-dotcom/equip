@@ -49,7 +49,7 @@ def ensure_assets(conn: sqlite3.Connection) -> None:
             updated_at TEXT
         )""")
     have = {r[1] for r in conn.execute("PRAGMA table_info(assets)")}
-    for col in ("nasp", "street", "house", "place", "addr_source", "sensor"):
+    for col in ("nasp", "street", "house", "place", "addr_source", "sensor", "name_key", "mac_key"):
         if col not in have:
             conn.execute(f"ALTER TABLE assets ADD COLUMN {col} TEXT")
     for col in ("ping_ok",):
@@ -61,6 +61,7 @@ def ensure_assets(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_assets_ip  ON assets(ip)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_assets_mac ON assets(UPPER(mac))")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_assets_addr ON assets(nasp, street, house)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_assets_mac_key ON assets(mac_key)")
     conn.commit()
 
 

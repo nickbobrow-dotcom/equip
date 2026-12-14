@@ -11,6 +11,9 @@ PYTHON="${PYTHON:-python3}"
 SCHEDULER="${EQUIP_SCHEDULER:-systemd}"
 PREFIX="${EQUIP_PREFIX:-}"
 ADMIN_PASSWORD="${EQUIP_ADMIN_PASSWORD:-}"
+HOST="${EQUIP_HOST:-127.0.0.1}"
+PORT="${EQUIP_PORT:-9200}"
+GROUP="${EQUIP_GROUP:-}"
 NO_SERVICE=0
 
 while [ $# -gt 0 ]; do
@@ -28,6 +31,10 @@ if [ "$(id -u)" != "0" ]; then
   echo "нужен root: sudo $0" >&2
   exit 1
 fi
+if [ -n "$GROUP" ] && ! getent group "$GROUP" >/dev/null 2>&1; then
+  echo "группа не найдена: $GROUP (создайте её или не задавайте EQUIP_GROUP)" >&2
+  exit 1
+fi
 if ! command -v "$PYTHON" >/dev/null 2>&1; then
   echo "не найден $PYTHON (нужен Python 3.10+)" >&2
   exit 1
@@ -37,6 +44,14 @@ import sys
 if sys.version_info < (3, 10):
     raise SystemExit("нужен Python 3.10+, найден %s" % sys.version.split()[0])
 PY
+if ! "$PYTHON" -c 'import ensurepip, venv' >/dev/null 2>&1; then
+  echo "у $PYTHON нет модулей ensurepip/venv — установите пакет python3-venv (Debian/Ubuntu: apt-get install -y python3-venv)" >&2
+  exit 1
+fi
+if ! command -v curl >/dev/null 2>&1; then
+  echo "не найден curl — установите curl (Debian/Ubuntu: apt-get install -y curl)" >&2
+  exit 1
+fi
 
 install -d -m 0750 "$DATA" "$DATA/bill" "$DATA/configs_backup" "$DATA/reports" "$DATA/backups"
 install -d -m 0755 "$CONF"
@@ -49,8 +64,8 @@ fi
 if [ ! -f "$ROOT/.env" ]; then
   cat > "$ROOT/.env" <<EOF
 # Создано install.sh. Секреты и локальные пути — только здесь.
-EQUIP_HOST=127.0.0.1
-EQUIP_PORT=9200
+EQUIP_HOST=$HOST
+EQUIP_PORT=$PORT
 EQUIP_PREFIX=$PREFIX
 EQUIP_DB=$DATA/equip.sqlite3
 EQUIP_SCHEMA=$ROOT/schema.sql
@@ -60,7 +75,7 @@ EOF
 fi
 # --prefix должен сохраниться в .env, иначе после перезагрузки cron поднимет старый путь.
 if [ -n "$PREFIX" ]; then
-  "$ROOT/.venv/bin/python" - "$ROOT/.env" "$PREFIX" <<'PY'
+  PYTHONPATH="$ROOT" "$ROOT/.venv/bin/python" - "$ROOT/.env" "$PREFIX" <<'PY'
 import sys
 import config
 config.update_env({"EQUIP_PREFIX": sys.argv[2]}, sys.argv[1])
@@ -82,6 +97,9 @@ else
   "$ROOT/equipctl" --db "$DB" init --schema "$SCHEMA"
 fi
 "$ROOT/equipctl" --db "$DB" migrate --root "$ROOT"
+if [ -n "$GROUP" ]; then
+  chgrp -R "$GROUP" "$ROOT" "$DATA" "$CONF"
+fi
 
 if [ "$NO_SERVICE" = 1 ]; then
   echo "сервис не устанавливался (--no-service)"

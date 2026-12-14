@@ -35,6 +35,7 @@ sys.path.insert(0, ROOT)
 import config  # noqa: E402
 config.load_env()
 import equip_core as core  # noqa: E402
+import assets  # noqa: E402
 
 NET_STALE = 300        # насколько свежим должен быть ответ, чтобы им пользоваться сборщику
 PING_WAIT = 2          # сколько ждать ответа на посылку; 1 с под нагрузкой прохода не хватало
@@ -188,6 +189,7 @@ async def net_alive_asset(asset) -> tuple[bool, str | None]:
 # ------------------------------------------------------------------ проход по парку
 
 def _objects(conn: sqlite3.Connection, kinds: tuple[str, ...]) -> list[tuple[str, sqlite3.Row]]:
+    assets.ensure_assets(conn)
     rows: list[tuple[str, sqlite3.Row]] = []
     if "device" in kinds:
         rows += [("device", r) for r in conn.execute(
@@ -317,7 +319,7 @@ def main() -> int:
     spent = (datetime.now() - started).total_seconds()
     if not args.quiet:
         print(f"  время прохода: {spent:.1f} с")
-    return 0 if stats["total"] else 1
+    return 0
 
 
 if __name__ == "__main__":

@@ -1,16 +1,24 @@
 # Установка equip
 
-Требуется Linux с systemd или cron, Python 3.10+, root.
+Требуется Linux с systemd или cron, Python 3.10+ с пакетом `python3-venv`,
+`git`, `curl`, root.
+
+На чистом Debian 12:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y git curl python3 python3-venv
+```
 
 ```bash
 sudo mkdir -p /var/www
-sudo git clone git@github.com:nickbobrow-dotcom/equip.git /var/www/equip
+sudo git clone https://github.com/nickbobrow-dotcom/equip.git /var/www/equip
 cd /var/www/equip
 sudo ./deploy/install.sh --systemd
 ```
 
-Репозиторий приватный: на новом сервере нужен SSH-ключ с доступом к
-`nickbobrow-dotcom/equip` (deploy key или ключ пользователя GitHub).
+Репозиторий публичный: для клона по HTTPS SSH-ключ не нужен. SSH-адрес
+`git@github.com:nickbobrow-dotcom/equip.git` можно использовать, если он удобнее.
 
 Установщик:
 
@@ -28,6 +36,7 @@ sudo ./deploy/install.sh --systemd
 sudo ./deploy/install.sh --cron             # cron вместо systemd
 sudo ./deploy/install.sh --prefix /equip    # панель под путём /equip/
 sudo env EQUIP_ADMIN_PASSWORD='...' ./deploy/install.sh   # пароль не в аргументах процесса
+sudo env EQUIP_GROUP=equip-edit ./deploy/install.sh        # группа для дерева проекта и каталогов
 ```
 
 После установки:

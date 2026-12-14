@@ -532,7 +532,7 @@ async def main_async(args) -> int:
         devices = [d for i, d in enumerate(devices) if i % total == part - 1]
     if not devices:
         print("нет устройств для опроса")
-        return 1
+        return 0
 
     print(f"Опрашиваю устройств: {len(devices)} (одновременно {args.concurrency})")
     sem = asyncio.Semaphore(args.concurrency)
