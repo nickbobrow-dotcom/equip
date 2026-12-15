@@ -9,8 +9,7 @@
 Что делает за один проход
   1. `clients`      — услуги: account_id, params_id, mac, ip, статус (мостик service_provision);
   2. `subscribers`  — абоненты: ЛС, ФИО, телефоны, почта, адрес, тариф, статус (полная выгрузка);
-  3. `clients.customer_id/ls/name` — связка услуги с абонентом ПО MAC/IP: у выгрузок разные
-     пространства id (account.id против customer_id), по id связывать нельзя;
+  3. `clients.customer_id/ls/name` — связка услуги с абонентом по account_id, иначе по MAC/IP;
   4. снимок выгрузки `/var/lib/equip/bill/accounts.json` — его читает поддержка (build_index.py);
   5. нормализованные поисковые ключи (`migrate_search_keys.py`) — их до сих пор никто не
      пересчитывал, поиск по телефону в панели мог отставать.
@@ -44,6 +43,12 @@ WEB_ROOT = ROOT
 PAIR_RE = re.compile(r"IP:\s*(\d+\.\d+\.\d+\.\d+)\s*,\s*MAC:\s*([0-9A-Fa-f:]{17}|[0-9A-Fa-f]{12})")
 BLOCK_WORDS = {1: "Финансовая блокировка", 2: "Добровольная блокировка",
                3: "Административная блокировка", 9: "Отключена"}
+PRUNE_MIN_PERCENT = 80  # не удалять строки, если выгрузка заметно неполная
+
+
+def _can_prune(existing: int, incoming: int) -> bool:
+    """Удалять пропавшие строки можно только по полной выгрузке."""
+    return existing <= 0 or (incoming > 0 and incoming * 100 >= existing * PRUNE_MIN_PERCENT)
 
 
 def plural(n: int, one: str, few: str, many: str) -> str:
@@ -124,6 +129,7 @@ def status_text(block, block_date, paid_till, now: float) -> str:
 def pull_services(conn, accounts: dict, ts: str) -> dict:
     """Таблица услуг: params_id ↔ account_id ↔ MAC/IP + скорости (как было в sync_clients.py)."""
     st = {"added": 0, "updated": 0, "seen": 0}
+    existing = conn.execute("SELECT COUNT(*) FROM clients").fetchone()[0]
     for account_id, acc in accounts.items():
         svc = acc.get("service") or {}
         for params_id, pr in (acc.get("params") or {}).items():
@@ -148,13 +154,22 @@ def pull_services(conn, accounts: dict, ts: str) -> dict:
                 st["added"] += 1
             st["seen"] += 1
     # услуги, пропавшие из выгрузки, убираем — иначе остаются чужие ЛС и MAC
-    st["removed"] = conn.execute("DELETE FROM clients WHERE synced_at<>?", (ts,)).rowcount
+    if _can_prune(existing, st["seen"]):
+        st["removed"] = conn.execute(
+            "DELETE FROM clients WHERE COALESCE(synced_at,'')<>?", (ts,)).rowcount
+    else:
+        st["removed"] = 0
+        st["prune_skipped"] = True
+        print(f"услуги: получено {st['seen']} из {existing} — удаление пропущено",
+              file=sys.stderr)
     return st
 
 
 def pull_accounts(conn, accounts: list, now: float, ts: str) -> tuple[dict, dict, dict, dict]:
     """Справочник абонентов + карты MAC/IP/ID счёта → абонент для связки услуг."""
     st = {"subscribers": 0, "ok": 0, "no_contact": 0}
+    existing = conn.execute("SELECT COUNT(*) FROM subscribers").fetchone()[0]
+    seen_customers: set[int] = set()
     by_mac: dict[str, dict] = {}
     by_ip: dict[str, dict] = {}
     by_account: dict[str, dict] = {}
@@ -163,8 +178,9 @@ def pull_accounts(conn, accounts: list, now: float, ts: str) -> tuple[dict, dict
         cid = int(a.get("customer_id") or 0)
         if not cid:
             continue
+        seen_customers.add(cid)
         # ЛС храним как в биллинге: у юрлиц/ИП он с префиксом «ЮЛ-1602» / «ИП-2305»
-        ls = re.sub(r"\s+", "", str((a.get("personal_account") or {}).get("num") or "")) or None
+        ls = re.sub(r"\s+", "", str((a.get("personal_account") or {}).get("num") or "")).upper() or None
         name = cust.get("name")
         phones, emails = parse_contact(cust.get("contact"))
         address = ((a.get("connection") or {}).get("address") or {}).get("name")
@@ -192,7 +208,15 @@ def pull_accounts(conn, accounts: list, now: float, ts: str) -> tuple[dict, dict
             if m:
                 by_mac.setdefault(m, info)
     # абоненты, пропавшие из выгрузки, убираем
-    st["removed"] = conn.execute("DELETE FROM subscribers WHERE synced_at<>?", (ts,)).rowcount
+    st["customers"] = len(seen_customers)
+    if _can_prune(existing, st["customers"]):
+        st["removed"] = conn.execute(
+            "DELETE FROM subscribers WHERE COALESCE(synced_at,'')<>?", (ts,)).rowcount
+    else:
+        st["removed"] = 0
+        st["prune_skipped"] = True
+        print(f"абоненты: получено {st['customers']} из {existing} — удаление пропущено",
+              file=sys.stderr)
     return by_mac, by_ip, by_account, st
 
 
@@ -288,8 +312,24 @@ def main() -> int:
     if not accounts:
         print("полная выгрузка абонентов пуста — сбор прерван, база не тронута", file=sys.stderr)
         return 1
+    service_map = services.get("account") or {}
+    incoming_services = sum(len((acc or {}).get("params") or {}) for acc in service_map.values())
+    existing_clients = conn.execute("SELECT COUNT(*) FROM clients").fetchone()[0]
+    existing_subscribers = conn.execute("SELECT COUNT(*) FROM subscribers").fetchone()[0]
+    incoming_customers = len({int(a.get("customer_id") or 0) for a in accounts
+                              if int(a.get("customer_id") or 0)})
+    if not _can_prune(existing_clients, incoming_services):
+        print(f"неполная выгрузка услуг: пришло {incoming_services}, в базе {existing_clients} — "
+              "сбор прерван, база не тронута", file=sys.stderr)
+        conn.close()
+        return 1
+    if not _can_prune(existing_subscribers, incoming_customers):
+        print(f"неполная выгрузка абонентов: пришло {incoming_customers}, в базе {existing_subscribers} — "
+              "сбор прерван, база не тронута", file=sys.stderr)
+        conn.close()
+        return 1
 
-    svc = pull_services(conn, services.get("account") or {}, ts)
+    svc = pull_services(conn, service_map, ts)
     print(f"услуги:    получено {svc['seen']} (добавлено {svc['added']}, обновлено {svc['updated']}, "
           f"удалено {svc.get('removed', 0)})")
     by_mac, by_ip, by_account, sub = pull_accounts(conn, accounts, time.time(), ts)

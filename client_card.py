@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import sqlite3
 
+import searchq
+
 
 class ClientCard:
     def __init__(self, client: sqlite3.Row | None, subscriber: sqlite3.Row | None,
@@ -36,10 +38,14 @@ def load_client_card(conn: sqlite3.Connection, params_id: int | None = None,
     ищется по MAC услуги.
     """
     if ls and not (params_id or account_id or customer_id or mac):
-        row = conn.execute(
-            "SELECT customer_id FROM subscribers WHERE UPPER(ls)=UPPER(?)", (str(ls).strip(),)).fetchone()
-        if row:
-            customer_id = row["customer_id"]
+        target = searchq.norm_ls(ls)
+        # SQLite UPPER не умеет кириллицу, поэтому сверяем нормализованные ЛС в Python
+        if target:
+            for row in conn.execute(
+                    "SELECT customer_id, ls FROM subscribers WHERE ls IS NOT NULL AND ls <> ''"):
+                if searchq.norm_ls(row[1]) == target:
+                    customer_id = row[0]
+                    break
     client = None
     if params_id:
         client = conn.execute(
