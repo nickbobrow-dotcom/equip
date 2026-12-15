@@ -67,6 +67,19 @@ class ReviewFixesTest(unittest.TestCase):
         finally:
             bill_pull.SNAPSHOT = old
 
+    def test_site_name_setting(self):
+        self.assertEqual(st.BY_KEY["site.name"].default, "ВН-Телеком")
+        conn = sqlite3.connect(":memory:")
+        try:
+            ok, errors, _keys = st.save_many(conn, {"site.name": "Выбор-Нет"})
+            self.assertTrue(ok, errors)
+            self.assertEqual(st.effective(conn, "site.name"), "Выбор-Нет")
+            ok, errors, _keys = st.save_many(conn, {"site.name": ""})
+            self.assertTrue(ok, errors)
+            self.assertEqual(st.effective(conn, "site.name"), "ВН-Телеком")
+        finally:
+            conn.close()
+
     def test_ls_prefix_normalization(self):
         self.assertEqual(searchq.norm_ls("ЮЛ-1602"), "ЮЛ1602")
         self.assertEqual(searchq.norm_ls("юл 1602"), "ЮЛ1602")

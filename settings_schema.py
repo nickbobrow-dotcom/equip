@@ -32,12 +32,15 @@ class Setting:
 
 
 GROUPS: tuple[tuple[str, str, str], ...] = (
+    ("general", "Сервис", "Название и общие параметры"),
     ("billing", "Биллинг", "Felix 3: адрес и таймаут мостика"),
     ("collect", "История MAC", "Коммутаторы и срок хранения адресов"),
     ("olt", "PON и шейпер", "Терминалы и ограничение скорости"),
 )
 
 SETTINGS: tuple[Setting, ...] = (
+    Setting("site.name", "Название сервиса", "general", "text", "ВН-Телеком",
+            "Показывается в шапке, заголовке страниц и на входе."),
     Setting("billing.enabled", "Биллинг включён", "billing", "bool", "1",
             "Выключить — сбор из биллинга не выполняется."),
     Setting("billing.bridge_url", "Адрес мостика", "billing", "text",

@@ -509,6 +509,26 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
+DEFAULT_SITE_NAME = "ВН-Телеком"
+
+
+def site_brand(conn=None) -> str:
+    """Название сервиса из настроек; при ошибке — значение по умолчанию."""
+    own = conn is None
+    try:
+        if own:
+            conn = connect()
+        return (st.effective(conn, "site.name") or "").strip() or DEFAULT_SITE_NAME
+    except Exception:
+        return DEFAULT_SITE_NAME
+    finally:
+        if own and conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
 def esc(x) -> str:
     return html.escape("" if x is None else str(x))
 
@@ -646,6 +666,7 @@ def page(title: str, body: str, refresh: int = 0, user: str | None = None) -> by
         styles = f"<style>{CSS}</style>"
     if user is None:
         user = getattr(_tls, "user", None)
+    brand = esc(site_brand())
     # Ссылки внутри страниц — относительные: сервис отдаётся и в корне (equip.vash-net.ru),
     # и по пути /equip/ на webhook.vn-tel.ru, при относительных ссылках работает и там, и там.
     # Но на странице из двух сегментов (/device/edit) относительная ссылка «devices» уезжает
@@ -703,9 +724,9 @@ def page(title: str, body: str, refresh: int = 0, user: str | None = None) -> by
     return f"""<!doctype html><html lang="ru" data-theme="light"><head><meta charset="utf-8">
 <base href="{mount}/">
 <meta name="viewport" content="width=device-width,initial-scale=1">{meta}
-<title>{esc(title)} — оборудование ВН-Телеком</title>{styles}</head><body>
+<title>{esc(title)} — оборудование {brand}</title>{styles}</head><body>
 <header>
-  <a class="brand" href="./" title="Поиск абонентов">ВН-Телеком</a>
+  <a class="brand" href="./" title="Поиск абонентов">{brand}</a>
   {"" if bare else f'''<nav>
     <a href="./" class="{'on' if active == 'clients' else ''}">Абоненты</a>
     <a href="devices" class="{'on' if active == 'devices' else ''}">Сетевое оборудование</a>
@@ -2850,7 +2871,7 @@ def help_html() -> str:
 
 
 def service_html(conn, note: str = "") -> str:
-    """Обслуживание: объём истории MAC и срок её хранения (один на сеть)."""
+    """Обслуживание: объём истории MAC, база и синхронизация с биллингом."""
     def scalar(sql: str, *args):
         try:
             row = conn.execute(sql, args).fetchone()
@@ -2881,7 +2902,7 @@ def service_html(conn, note: str = "") -> str:
     if note:
         out.append(f'<div class="card ok">{esc(note)}</div>')
     out.append('<div class="phead"><div><div class="big">Обслуживание</div>'
-               '<div class="small">История MAC и размер базы</div></div>'
+               '<div class="small">База, история MAC и биллинг</div></div>'
                '<div class="row"><a class="btn2" href="settings">Настройки</a></div></div>')
     out.append('<div class="infostrip">'
                f'<a class="item" href="monitor?unk=1"><span class="lab">Видно сейчас</span>'
@@ -2894,6 +2915,25 @@ def service_html(conn, note: str = "") -> str:
                f'<span class="val">{hist_macs}</span></span>'
                f'<span class="item"><span class="lab">База</span>'
                f'<span class="val">{esc(db_size)}</span></span></div>')
+    billing_on = st.effective(conn, "billing.enabled") == "1"
+    services_total = scalar("SELECT COUNT(*) FROM clients") or 0
+    services_free = scalar("SELECT COUNT(*) FROM clients WHERE customer_id IS NULL") or 0
+    subscribers_total = scalar("SELECT COUNT(*) FROM subscribers") or 0
+    bill_last = max(filter(None, (
+        scalar("SELECT MAX(synced_at) FROM clients"),
+        scalar("SELECT MAX(synced_at) FROM subscribers"),
+    )), default="")
+    bill_state = ('<span class="ok">включена</span>' if billing_on
+                  else '<span class="bad">выключена</span>')
+    out.append('<h2>Синхронизация с биллингом</h2>')
+    out.append('<div class="card"><table class="kv">'
+               f'<tr><td class="k">Состояние</td><td>{bill_state}</td></tr>'
+               f'<tr><td class="k">Обновлено</td>'
+               f'<td>{esc(fmt_dt(bill_last) if bill_last else "ещё не было")}</td></tr>'
+               f'<tr><td class="k">Услуги</td><td>{services_total}</td></tr>'
+               f'<tr><td class="k">Без абонента</td><td>{services_free}</td></tr>'
+               f'<tr><td class="k">Абоненты</td><td>{subscribers_total}</td></tr>'
+               '</table></div>')
     out.append('<h2>Изученные MAC-адреса</h2>')
     out.append('<div class="card">'
                '<div class="small">Срок хранения MAC один на сеть. Старые места '
@@ -7126,7 +7166,7 @@ def login_html(message: str = "") -> bytes:
     body = f"""{err}
 <div class="card" style="max-width:430px">
   <h2>Вход</h2>
-  <p class="small" style="margin:0 0 12px">Справочник оборудования ВН-Телеком</p>
+  <p class="small" style="margin:0 0 12px">Справочник оборудования {esc(site_brand())}</p>
   <form method="post" action="login">
     <label>Логин<br><input type="text" name="username" autocomplete="username" autofocus></label>
     <label style="margin-top:10px">Пароль<br><input type="password" name="password" autocomplete="current-password"></label>
