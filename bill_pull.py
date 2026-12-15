@@ -147,20 +147,24 @@ def pull_services(conn, accounts: dict, ts: str) -> dict:
                              payload)
                 st["added"] += 1
             st["seen"] += 1
+    # услуги, пропавшие из выгрузки, убираем — иначе остаются чужие ЛС и MAC
+    st["removed"] = conn.execute("DELETE FROM clients WHERE synced_at<>?", (ts,)).rowcount
     return st
 
 
-def pull_accounts(conn, accounts: list, now: float, ts: str) -> tuple[dict, dict, dict]:
-    """Справочник абонентов + карты MAC/IP → абонент для связки услуг."""
+def pull_accounts(conn, accounts: list, now: float, ts: str) -> tuple[dict, dict, dict, dict]:
+    """Справочник абонентов + карты MAC/IP/ID счёта → абонент для связки услуг."""
     st = {"subscribers": 0, "ok": 0, "no_contact": 0}
     by_mac: dict[str, dict] = {}
     by_ip: dict[str, dict] = {}
+    by_account: dict[str, dict] = {}
     for a in accounts:
         cust = a.get("customer") or {}
         cid = int(a.get("customer_id") or 0)
         if not cid:
             continue
-        ls = re.sub(r"\D", "", str((a.get("personal_account") or {}).get("num") or "")) or None
+        # ЛС храним как в биллинге: у юрлиц/ИП он с префиксом «ЮЛ-1602» / «ИП-2305»
+        ls = re.sub(r"\s+", "", str((a.get("personal_account") or {}).get("num") or "")) or None
         name = cust.get("name")
         phones, emails = parse_contact(cust.get("contact"))
         address = ((a.get("connection") or {}).get("address") or {}).get("name")
@@ -178,6 +182,7 @@ def pull_accounts(conn, accounts: list, now: float, ts: str) -> tuple[dict, dict
         st["subscribers"] += 1
         st["ok" if phones else "no_contact"] += 1
         info = {"customer_id": cid, "account_id": int(a.get("id") or 0), "ls": ls, "name": name}
+        by_account[str(a.get("id"))] = info
         text = a.get("params")
         if isinstance(text, (dict, list)):
             text = json.dumps(text, ensure_ascii=False)
@@ -186,18 +191,21 @@ def pull_accounts(conn, accounts: list, now: float, ts: str) -> tuple[dict, dict
             m = norm_mac(mac)
             if m:
                 by_mac.setdefault(m, info)
-    return by_mac, by_ip, st
+    # абоненты, пропавшие из выгрузки, убираем
+    st["removed"] = conn.execute("DELETE FROM subscribers WHERE synced_at<>?", (ts,)).rowcount
+    return by_mac, by_ip, by_account, st
 
 
-def link_clients(conn, by_mac: dict, by_ip: dict, ts: str) -> dict:
-    """Связка услуги с абонентом по MAC/IP. customer_id в clients уникален: указателем
-    помечаем первую услугу абонента, у остальных пустой. Старые указатели снимаем ДО
-    переназначения, иначе UPDATE падает на UNIQUE."""
+def link_clients(conn, by_mac: dict, by_ip: dict, ts: str, by_account: dict | None = None) -> dict:
+    """Связка услуги с абонентом по id счёта (account_id), иначе по MAC/IP.
+    customer_id в clients уникален: указателем помечаем первую услугу абонента,
+    у остальных пустой. Старые указатели снимаем ДО переназначения, иначе UPDATE падает на UNIQUE."""
     st = {"linked": 0, "unresolved": 0, "mislabeled_fixed": 0}
-    rows = conn.execute("SELECT id, mac, ip, ls FROM clients ORDER BY id").fetchall()
+    rows = conn.execute("SELECT id, account_id, mac, ip, ls FROM clients ORDER BY id").fetchall()
     planned = []
     for r in rows:
-        info = by_mac.get(norm_mac(r["mac"]) or "") or by_ip.get((r["ip"] or "").strip())
+        info = ((by_account or {}).get(str(r["account_id"] or ""))
+                or by_mac.get(norm_mac(r["mac"]) or "") or by_ip.get((r["ip"] or "").strip()))
         if not info:
             st["unresolved"] += 1
             continue
@@ -282,11 +290,12 @@ def main() -> int:
         return 1
 
     svc = pull_services(conn, services.get("account") or {}, ts)
-    print(f"услуги:    получено {svc['seen']} (добавлено {svc['added']}, обновлено {svc['updated']})")
-    by_mac, by_ip, sub = pull_accounts(conn, accounts, time.time(), ts)
-    print(f"абоненты:  получено {sub['subscribers']} (с телефоном {sub['ok']}), "
-          f"карт: MAC {len(by_mac)}, IP {len(by_ip)}")
-    lk = link_clients(conn, by_mac, by_ip, ts)
+    print(f"услуги:    получено {svc['seen']} (добавлено {svc['added']}, обновлено {svc['updated']}, "
+          f"удалено {svc.get('removed', 0)})")
+    by_mac, by_ip, by_account, sub = pull_accounts(conn, accounts, time.time(), ts)
+    print(f"абоненты:  получено {sub['subscribers']} (с телефоном {sub['ok']}, удалено {sub.get('removed', 0)}), "
+          f"карт: MAC {len(by_mac)}, IP {len(by_ip)}, счёт {len(by_account)}")
+    lk = link_clients(conn, by_mac, by_ip, ts, by_account=by_account)
     print(f"связка:    услуг {lk['linked']}, исправлено чужих ЛС {lk['mislabeled_fixed']}, "
           f"без абонента {lk['unresolved']}")
 

@@ -5232,7 +5232,7 @@ def bras_diag_html(conn, res_places: list | None = None, mac: str = "", ip: str 
                                      COALESCE(s.name, c.name) nm, COALESCE(s.ls, c.ls) ls,
                                      s.address addr, s.tariff, s.status, s.phone
                                 FROM clients c LEFT JOIN subscribers s ON s.customer_id=c.customer_id
-                               WHERE s.ls=? OR c.ls=? LIMIT 1""", (ls, ls)).fetchone()
+                               WHERE UPPER(COALESCE(s.ls,''))=UPPER(?) OR UPPER(COALESCE(c.ls,''))=UPPER(?) LIMIT 1""", (ls.strip(), ls.strip())).fetchone()
     elif mac:
         row = conn.execute("""SELECT c.params_id, c.account_id, c.mac AS mac, c.ip AS ip,
                                      COALESCE(s.name, c.name) nm, COALESCE(s.ls, c.ls) ls,
@@ -5551,8 +5551,10 @@ def search_html(conn, q: str = "", what: str = "", nasp: str = "", street: str =
         params += [form, f"%{form}"]
     # Лицевой счёт сравниваем только когда запрос целиком цифровой: иначе «921…» из
     # телефона уходил в сравнение со счётом и заметно тормозил выборку.
-    if q.isdigit() and sq["digits_nolead"]:
-        conds.append("(s.ls = ? OR REPLACE(s.ls, '0', '') = ?)")
+    if sq["digits_nolead"] and (q.isdigit() or re.match(r"^[А-Яа-яЁёA-Za-z]{1,4}[-\s]?\d", q)):
+        ls_norm = ("UPPER(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(s.ls,''),'-',''),"
+                   "' ',''),'.',''),'/',''))")
+        conds.append(f"({ls_norm} = ? OR REPLACE({ls_norm}, '0', '') = ?)")
         params += [sq["digits_nolead"], sq["digits_nolead"]]
     if sq["mac"]:
         conds.append("(UPPER(REPLACE(REPLACE(COALESCE(c.mac,''), ':', ''), '-', '')) = ?)")
@@ -7779,7 +7781,7 @@ class Handler(BaseHTTPRequestHandler):
             if client is None and account_id:
                 client = conn.execute("SELECT * FROM clients WHERE account_id=? LIMIT 1", (account_id,)).fetchone()
             if client is None and ls:
-                client = conn.execute("SELECT * FROM clients WHERE ls=? LIMIT 1", (ls,)).fetchone()
+                client = conn.execute("SELECT * FROM clients WHERE UPPER(ls)=UPPER(?) LIMIT 1", (ls.strip(),)).fetchone()
             if client is None and mac:
                 client = conn.execute("SELECT * FROM clients WHERE UPPER(mac)=UPPER(?) LIMIT 1", (mac,)).fetchone()
             if client is None and ip:

@@ -37,7 +37,7 @@ def load_client_card(conn: sqlite3.Connection, params_id: int | None = None,
     """
     if ls and not (params_id or account_id or customer_id or mac):
         row = conn.execute(
-            "SELECT customer_id FROM subscribers WHERE ls=?", (str(ls).strip(),)).fetchone()
+            "SELECT customer_id FROM subscribers WHERE UPPER(ls)=UPPER(?)", (str(ls).strip(),)).fetchone()
         if row:
             customer_id = row["customer_id"]
     client = None

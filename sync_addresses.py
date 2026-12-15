@@ -138,7 +138,8 @@ def link_devices() -> dict:
             continue
         hits = conn.execute(
             """SELECT id, name, nasp, street, house, address_type, mountpoint FROM addr_address
-               WHERE (nasp IS NULL OR lower(replace(nasp,'ё','е')) LIKE ?)
+               WHERE COALESCE(name,'') <> ''
+                 AND (nasp IS NULL OR lower(replace(nasp,'ё','е')) LIKE ?)
                  AND (street IS NULL OR lower(replace(street,'ё','е')) LIKE ?)
                  AND (house IS NULL OR lower(replace(house,'ё','е')) LIKE ?)""",
             (f"%{d_nasp}%" if d_nasp else "%", f"%{d_street}%" if d_street else "%",
