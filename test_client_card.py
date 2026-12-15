@@ -133,6 +133,20 @@ class LoadClientCardTest(unittest.TestCase):
         card = client_card.load_client_card(conn, params_id=7)
         self.assertEqual(card.subscriber["name"], "из услуги")
 
+    def test_ls_prefix_variants_find_subscriber(self):
+        conn = memory_db()
+        add_subscriber(conn, 10, "ЮЛ-1602", "Организация")
+        add_client(conn, customer_id=10, params_id=55, ls="ЮЛ-1602",
+                   name="Организация", mac="aa:bb:cc:dd:ee:ff", ip="10.0.0.5")
+        for query in ("ЮЛ-1602", "юл-1602", "ЮЛ1602", "ЮЛ 1602",
+                      "ЮЛ - 1602", "юл 1602", "ИП-1602", "1602"):
+            card = client_card.load_client_card(conn, ls=query)
+            if query in ("ИП-1602", "1602"):
+                self.assertFalse(card.known, query)
+            else:
+                self.assertEqual(card.subscriber["name"], "Организация", query)
+                self.assertEqual(card.mac, "aa:bb:cc:dd:ee:ff", query)
+
     def test_ls_is_skipped_when_another_key_is_present(self):
         conn = memory_db()
         add_subscriber(conn, 10, "100200", "По лицевому")

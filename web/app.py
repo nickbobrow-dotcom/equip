@@ -5208,6 +5208,31 @@ function stopSpeed() {
                .replace("@MAC@", mac_e).replace("@IP@", ip_e))
 
 
+def _diag_row_by_ls(conn, ls: str):
+    """Строка диагностики по ЛС в любом написании (SQLite UPPER не знает кириллицу)."""
+    target = searchq.norm_ls(ls)
+    if not target:
+        return None
+    for row in conn.execute("""SELECT c.params_id, c.account_id, c.mac AS mac, c.ip AS ip,
+                                     COALESCE(s.name, c.name) nm, COALESCE(s.ls, c.ls) ls,
+                                     s.address addr, s.tariff, s.status, s.phone
+                                FROM clients c LEFT JOIN subscribers s ON s.customer_id=c.customer_id"""):
+        if searchq.norm_ls(row["ls"] or "") == target:
+            return row
+    return None
+
+
+def _client_by_ls(conn, ls: str):
+    """Услуга по ЛС в любом написании: SQLite UPPER не знает кириллицу."""
+    target = searchq.norm_ls(ls)
+    if not target:
+        return None
+    for row in conn.execute("SELECT * FROM clients WHERE ls IS NOT NULL AND ls <> ''"):
+        if searchq.norm_ls(row["ls"]) == target:
+            return row
+    return None
+
+
 def bras_diag_html(conn, res_places: list | None = None, mac: str = "", ip: str = "",
                    params_id: str = "", ls: str = "", error: str = "") -> str:
     """Страница диагностики абонента: понятная службе поддержки — кнопки, живые данные, график.
@@ -5228,11 +5253,7 @@ def bras_diag_html(conn, res_places: list | None = None, mac: str = "", ip: str 
                                 FROM clients c LEFT JOIN subscribers s ON s.customer_id=c.customer_id
                                WHERE c.params_id=?""", (params_id,)).fetchone()
     elif ls:
-        row = conn.execute("""SELECT c.params_id, c.account_id, c.mac AS mac, c.ip AS ip,
-                                     COALESCE(s.name, c.name) nm, COALESCE(s.ls, c.ls) ls,
-                                     s.address addr, s.tariff, s.status, s.phone
-                                FROM clients c LEFT JOIN subscribers s ON s.customer_id=c.customer_id
-                               WHERE s.ls=? OR c.ls=? LIMIT 1""", (ls, ls)).fetchone()
+        row = _diag_row_by_ls(conn, ls)
     elif mac:
         row = conn.execute("""SELECT c.params_id, c.account_id, c.mac AS mac, c.ip AS ip,
                                      COALESCE(s.name, c.name) nm, COALESCE(s.ls, c.ls) ls,
@@ -5549,11 +5570,18 @@ def search_html(conn, q: str = "", what: str = "", nasp: str = "", street: str =
         # = — точный номер, LIKE — абонент записан с добавочным/другим кодом
         conds.append("(s.phone_digits = ? OR s.phone_digits LIKE ?)")
         params += [form, f"%{form}"]
-    # Лицевой счёт сравниваем только когда запрос целиком цифровой: иначе «921…» из
-    # телефона уходил в сравнение со счётом и заметно тормозил выборку.
-    if q.isdigit() and sq["digits_nolead"]:
-        conds.append("(s.ls = ? OR REPLACE(s.ls, '0', '') = ?)")
-        params += [sq["digits_nolead"], sq["digits_nolead"]]
+    # Лицевой счёт: цифры без ведущих нулей либо префикс ЮЛ/ИП; иначе телефон шёл бы в счёт.
+    ls_python = False
+    if sq["digits_nolead"] and (q.isdigit() or re.match(r"^[А-Яа-яЁёA-Za-z]{1,4}[-\s]*\d", q)):
+        if q.isdigit():
+            # цифры ASCII: LTRIM снимает только ведущие нули, не трогая середину номера
+            ls_norm = "REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(s.ls,''),'-',''),' ',''),'.',''),'/','')"
+            conds.append(f"({ls_norm} = ? OR LTRIM({ls_norm}, '0') = ?)")
+            params += [sq["digits_nolead"], sq["digits_nolead"]]
+        else:
+            # SQLite UPPER не знает кириллицу: для ЮЛ/ИП отбираем строки с ЛС и сверяем в Python
+            conds.append("COALESCE(s.ls,'') <> ''")
+            ls_python = True
     if sq["mac"]:
         conds.append("(UPPER(REPLACE(REPLACE(COALESCE(c.mac,''), ':', ''), '-', '')) = ?)")
         params.append(sq["mac_key"])
@@ -5567,7 +5595,7 @@ def search_html(conn, q: str = "", what: str = "", nasp: str = "", street: str =
     # Без текстового отбора это список всех абонентов: LIMIT его обрезал, и число в заголовке
     # расходилось с числом абонентов в полосе на главной. Ограничение нужно против широких
     # LIKE-запросов, а не против полного списка.
-    row_cap = 6000 if conds else 20000
+    row_cap = 20000 if (not conds or ls_python) else 6000
     # IP ищем отдельно: он лежит в услуге, а не в справочнике абонентов
     try:
         if q:
@@ -7779,7 +7807,7 @@ class Handler(BaseHTTPRequestHandler):
             if client is None and account_id:
                 client = conn.execute("SELECT * FROM clients WHERE account_id=? LIMIT 1", (account_id,)).fetchone()
             if client is None and ls:
-                client = conn.execute("SELECT * FROM clients WHERE ls=? LIMIT 1", (ls,)).fetchone()
+                client = _client_by_ls(conn, ls)
             if client is None and mac:
                 client = conn.execute("SELECT * FROM clients WHERE UPPER(mac)=UPPER(?) LIMIT 1", (mac,)).fetchone()
             if client is None and ip:

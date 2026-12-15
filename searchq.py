@@ -43,9 +43,16 @@ def norm_phone(value: str) -> str:
 
 
 def norm_ls(value: str) -> str:
-    """Лицевой счёт: цифры без ведущих нулей («0016524» = «16524»)."""
-    digits = PHONE_JUNK_RE.sub("", value or "")
-    return digits.lstrip("0") or digits
+    """Лицевой счёт: буквы и цифры без разделителей, без ведущих нулей в номере.
+
+    «ЮЛ-1602» → «ЮЛ1602», «0016524» → «16524»: у юрлиц и ИП свой префикс, поэтому счёт
+    физлица «1602» не должен совпадать со счётом организации «ЮЛ-1602».
+    """
+    text = "".join(ch for ch in str(value or "").upper() if ch.isalnum())
+    m = re.match(r"^([А-ЯЁ]*)(\d+)$", text)
+    if m:
+        return m.group(1) + (m.group(2).lstrip("0") or m.group(2))
+    return text
 
 
 def words(value: str) -> list[str]:
@@ -112,7 +119,7 @@ def phone_hit(query: dict, phone: str | None) -> bool:
 
 
 def ls_hit(query: dict, ls: str | None) -> bool:
-    """Совпадает ли лицевой счёт (с ведущими нулями и без)."""
+    """Совпадает ли лицевой счёт (с префиксом ЮЛ/ИП, ведущими нулями и без)."""
     have = norm_ls(str(ls or ""))
     q = query["digits_nolead"]
     return bool(q) and q == have

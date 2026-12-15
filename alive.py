@@ -241,7 +241,7 @@ async def run(kinds: tuple[str, ...] = ("device", "asset"), only_ip: str | None 
                   for kind, object_id, _ip, ok, _src, _err in results if kind == "asset"]
     if asset_rows:
         conn.executemany("UPDATE assets SET ping_ok=?, ping_at=? WHERE id=?", asset_rows)
-        conn.commit()
+    conn.commit()
     conn.close()
 
     down = [(kind, ip, err) for kind, _id, ip, ok, _src, err in results if not ok]

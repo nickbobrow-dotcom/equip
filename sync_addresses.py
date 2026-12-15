@@ -131,6 +131,8 @@ def link_devices() -> dict:
     devices = conn.execute("SELECT id, ip, name, nasp, street, house FROM devices").fetchall()
     stats = {"high": 0, "medium": 0, "none": 0, "devices": len(devices)}
     ts = core.now()
+    # старые автосвязи пересобираем: иначе мусорные привязки к пустым адресам остаются навсегда
+    conn.execute("DELETE FROM device_address WHERE source='auto_by_name'")
     for dev in devices:
         d_nasp, d_street, d_house = norm(dev["nasp"]), norm(dev["street"]), norm(dev["house"])
         if not (d_nasp or d_house):
@@ -138,7 +140,8 @@ def link_devices() -> dict:
             continue
         hits = conn.execute(
             """SELECT id, name, nasp, street, house, address_type, mountpoint FROM addr_address
-               WHERE (nasp IS NULL OR lower(replace(nasp,'ё','е')) LIKE ?)
+               WHERE COALESCE(name,'') <> ''
+                 AND (nasp IS NULL OR lower(replace(nasp,'ё','е')) LIKE ?)
                  AND (street IS NULL OR lower(replace(street,'ё','е')) LIKE ?)
                  AND (house IS NULL OR lower(replace(house,'ё','е')) LIKE ?)""",
             (f"%{d_nasp}%" if d_nasp else "%", f"%{d_street}%" if d_street else "%",
@@ -153,7 +156,8 @@ def link_devices() -> dict:
         best = hits[0]
         confidence = "high" if (d_nasp and d_house and norm(best["nasp"]) == d_nasp
                                 and norm(best["house"]) == d_house) else "medium"
-        conn.execute("DELETE FROM device_address WHERE device_id=?", (dev["id"],))
+        conn.execute("DELETE FROM device_address WHERE device_id=? AND source='auto_by_name'",
+                     (dev["id"],))
         for h in hits[:5]:
             conn.execute(
                 """INSERT INTO device_address(device_id, address_id, source, confidence, matched_at)
