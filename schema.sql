@@ -110,6 +110,7 @@ CREATE TABLE IF NOT EXISTS mac_seen (
 );
 CREATE INDEX IF NOT EXISTS idx_mac_seen_mac ON mac_seen(mac);
 CREATE INDEX IF NOT EXISTS idx_mac_seen_dev_port ON mac_seen(device_id, if_index);
+CREATE INDEX IF NOT EXISTS idx_mac_seen_mac_u ON mac_seen(UPPER(mac));
 
 -- Журнал событий: MAC переехал, пропал, устройство не ответило, порт упал
 CREATE TABLE IF NOT EXISTS events (
@@ -140,6 +141,7 @@ CREATE TABLE IF NOT EXISTS clients (
     synced_at     TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_clients_mac ON clients(mac);
+CREATE INDEX IF NOT EXISTS idx_clients_mac_u ON clients(UPPER(mac));
 CREATE INDEX IF NOT EXISTS idx_clients_ls ON clients(ls);
 
 -- Справочник абонентов из нового биллинга: ФИО, лицевой счёт, адрес, контакты.
@@ -219,6 +221,7 @@ CREATE TABLE IF NOT EXISTS onus (
     PRIMARY KEY (device_id, onu_index)
 );
 CREATE INDEX IF NOT EXISTS idx_onus_mac ON onus(onu_mac);
+CREATE INDEX IF NOT EXISTS idx_onus_mac_u ON onus(UPPER(onu_mac));
 CREATE INDEX IF NOT EXISTS idx_onus_serial_key ON onus(serial_key);
 
 -- Справочник адресов — из нового биллинга (единственный источник правды по адресам).
@@ -286,6 +289,7 @@ CREATE TABLE IF NOT EXISTS mac_history (
     UNIQUE (mac, device_id, if_index, vlan)
 );
 CREATE INDEX IF NOT EXISTS mac_history_mac ON mac_history(mac);
+CREATE INDEX IF NOT EXISTS idx_mac_history_mac_u ON mac_history(UPPER(mac));
 CREATE INDEX IF NOT EXISTS mac_history_dev ON mac_history(device_id, if_index);
 CREATE INDEX IF NOT EXISTS mac_history_last ON mac_history(last_seen);
 
