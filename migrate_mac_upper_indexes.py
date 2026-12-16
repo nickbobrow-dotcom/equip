@@ -1,12 +1,7 @@
 #!/usr/bin/env python3
 """Индексы по UPPER(mac) для карточки устройства и мониторинга.
 
-Зачем: тяжёлые страницы сравнивают MAC через UPPER(столбец) (port_connections,
-«Устройства за терминалами без владельца» в monitor_html). Обычные индексы на
-mac* к выражению не применяются, поэтому на каждую строку mac_seen шёл полный
-скан clients/onus/mac_seen: карточка OLT (/device?id=1) — 17 с, /monitor — 40 с.
-Expression-индексы дают тот же план, что уже сделан у assets (idx_assets_mac).
-Идемпотентно; на актуальной базе ничего не меняет.
+Создаёт только отсутствующие expression-индексы; идемпотентно.
 """
 import os
 import sqlite3
@@ -27,6 +22,20 @@ INDEXES = [
 ]
 
 
+def index_exists(conn, name: str, table: str, expr: str) -> bool:
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+                    (name,)).fetchone():
+        return True
+    want = f"ON{table}({''.join(expr.split())})".upper()
+    for (sql,) in conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL",
+            (table,)):
+        norm = "".join(sql.split()).replace('"', "").replace("`", "").upper()
+        if want in norm:
+            return True
+    return False
+
+
 def main() -> int:
     conn = sqlite3.connect(DB, timeout=120)
     conn.execute("PRAGMA busy_timeout=60000")
@@ -36,8 +45,7 @@ def main() -> int:
         if table not in tables:
             print(f"{name}: таблицы {table} нет — пропущено")
             continue
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
-                        (name,)).fetchone():
+        if index_exists(conn, name, table, expr):
             skipped += 1
             continue
         conn.execute(f"CREATE INDEX IF NOT EXISTS {name} ON {table}({expr})")
